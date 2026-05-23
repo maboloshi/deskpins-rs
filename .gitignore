@@ -3,6 +3,11 @@
 
 # Rust backup files
 *.rs.bk
+*.bak
+
+# Python scripts — keep if used for builds, but ignore compiled cache
+__pycache__/
+*.pyc
 
 # IDE files
 .vs/
