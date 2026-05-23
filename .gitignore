@@ -5,7 +5,8 @@
 *.rs.bk
 *.bak
 
-# Python scripts — keep if used for builds, but ignore compiled cache
+# Python scripts — build helpers and compiled cache
+_copy_*.py
 __pycache__/
 *.pyc
 
