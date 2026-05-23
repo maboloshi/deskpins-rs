@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#808080"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#C0C0C0"/>
+    </linearGradient>
+  </defs>
+  <!-- Needle point -->
+  <polygon points="16,30 12,22 20,22" fill="#808080"/>
+  <polygon points="16,30 13,24 19,24" fill="#606060"/>
+  <!-- Body -->
+  <rect x="12" y="8" width="8" height="14" rx="0.5" fill="url(#body)"/>
+  <!-- Head -->
+  <ellipse cx="16" cy="7" rx="7" ry="3" fill="url(#head)"/>
+  <ellipse cx="16" cy="6.5" rx="6" ry="2.5" fill="#FFFFFF" opacity="0.5"/>
+  <!-- Shadow line -->
+  <line x1="13" y1="8" x2="13" y2="22" stroke="#A0A0A0" stroke-width="0.5"/>
+</svg>

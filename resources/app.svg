@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E53935"/>
+      <stop offset="100%" stop-color="#B71C1C"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF5252"/>
+      <stop offset="100%" stop-color="#D32F2F"/>
+    </linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1A1A2E"/>
+      <stop offset="100%" stop-color="#16213E"/>
+    </linearGradient>
+  </defs>
+  <!-- Background rounded square -->
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#bg)"/>
+  <!-- Needle point -->
+  <polygon points="128,220 100,160 156,160" fill="#FF5252"/>
+  <polygon points="128,220 108,170 148,170" fill="#B71C1C"/>
+  <!-- Body -->
+  <rect x="100" y="70" width="56" height="90" rx="4" fill="url(#body)"/>
+  <!-- Head -->
+  <ellipse cx="128" cy="64" rx="48" ry="20" fill="url(#head)"/>
+  <ellipse cx="128" cy="60" rx="40" ry="16" fill="#FF8A80" opacity="0.4"/>
+  <!-- Shadow line -->
+  <line x1="106" y1="70" x2="106" y2="160" stroke="#B71C1C" stroke-width="2" opacity="0.6"/>
+</svg>

@@ -1,0 +1,72 @@
+// settings.rc — DeskPins RC resources
+
+#define DS_MODALFRAME    0x00000080L
+#define WS_POPUP         0x80000000L  
+#define WS_CAPTION       0x00C00000L
+#define WS_SYSMENU       0x00080000L
+#define WS_TABSTOP       0x00010000L
+#define WS_BORDER        0x00800000L
+#define WS_GROUP         0x00020000L
+#define WS_VSCROLL       0x00200000L
+#define BS_AUTOCHECKBOX  0x0003
+#define ES_NUMBER        0x2000
+#define UDS_SETBUDDYINT  0x0002
+#define UDS_ALIGNRIGHT   0x0004
+#define CBS_DROPDOWNLIST 0x0003
+#define IDOK             1
+#define IDCANCEL         2
+
+#define IDI_APP           1
+#define IDD_SETTINGS    1000
+#define IDC_GRP_COLOR   2010
+#define IDC_GRP_TRACK   2011
+#define IDC_GRP_CLICK   2012
+#define IDC_GRP_HK      2013
+#define CID_PIN_COLOR   2000
+#define CID_TRACK_RATE  2001
+#define CID_TRACK_SPIN  2002
+#define CID_SINGLE      2003
+#define CID_DOUBLE      2004
+#define CID_STARTUP     2005
+#define CID_HK_ENABLE   2006
+#define CID_HK_ENTER    2007
+#define CID_HK_TOGGLE   2008
+#define CID_LANG        2009
+#define CID_LBL_ENTER   2014
+#define CID_LBL_TOGGLE  2015
+#define CID_LBL_LANG    2016
+
+IDI_APP ICON "resources/app.ico"
+
+IDD_SETTINGS DIALOGEX 0, 0, 430, 350
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 9, "Segoe UI", 400, 0, 0x0
+BEGIN
+    GROUPBOX    "", IDC_GRP_COLOR,   10, 4,  410, 52
+    PUSHBUTTON  "", CID_PIN_COLOR,   20, 22, 80, 24
+
+    GROUPBOX    "", IDC_GRP_TRACK,   10, 60, 410, 50
+    LTEXT       "ms:", 65535,        20, 78, 20, 12
+    EDITTEXT    CID_TRACK_RATE,      45, 76, 60, 14, ES_NUMBER
+    CONTROL     "", CID_TRACK_SPIN,  "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT, 0,0,0,0
+
+    GROUPBOX    "", IDC_GRP_CLICK,   10, 114, 410, 44
+    AUTORADIOBUTTON "", CID_SINGLE,  20, 130, 140, 12, WS_GROUP
+    AUTORADIOBUTTON "", CID_DOUBLE,  170,130, 140, 12
+
+    CONTROL     "", CID_STARTUP,     "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 168, 150, 14
+
+    GROUPBOX    "", IDC_GRP_HK,      10, 190, 410, 56
+    CONTROL     "", CID_HK_ENABLE,   "BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 206, 150, 14
+    LTEXT       "", CID_LBL_ENTER,   20, 226, 90, 12
+    CONTROL     "", CID_HK_ENTER,    "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 115, 224, 120, 14
+    LTEXT       "", CID_LBL_TOGGLE,  245,226, 50, 12
+    CONTROL     "", CID_HK_TOGGLE,   "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 295, 224, 110, 14
+
+    LTEXT       "", CID_LBL_LANG,    10, 262, 50, 14
+    COMBOBOX    CID_LANG,            65, 260, 150, 100, CBS_DROPDOWNLIST | WS_VSCROLL
+
+    DEFPUSHBUTTON  "", IDOK,        240, 310, 90, 26
+    PUSHBUTTON  "", IDCANCEL,        334, 310, 90, 26
+END

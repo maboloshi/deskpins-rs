@@ -1,0 +1,23 @@
+# Rust build output
+/target/
+
+# Rust backup files
+*.rs.bk
+
+# IDE files
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Windows resource compiler output
+*.res
+*.RES
+
+# Logs
+*.log
