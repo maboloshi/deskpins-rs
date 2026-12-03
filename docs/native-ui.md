@@ -1,0 +1,90 @@
+# Native Win32 UI
+
+DeskPins now uses a plain Win32 user interface on the main thread and keeps
+the pin engine on its own worker thread.  No GUI framework is involved.
+
+## Architecture
+
+- **Main thread** (`src/app.rs`)
+  - A message-only window (`DeskPinsMainWnd`) owns the notification-area
+    icon and hosts the 80 ms `WM_TIMER` that drains engine events.
+  - The notification icon uses `NOTIFYICON_VERSION_4`; the callback decodes
+    the v4 event in `LOWORD(lParam)` and the anchor coordinates from
+    `wParam`.  The context menu is built from the current pin list, has a
+    "Pinned windows" submenu and a default item, and is dismissed correctly
+    by restoring the foreground window around `TrackPopupMenu`.
+  - `TaskbarCreated` re-adds the icon after Explorer restarts.
+  - A named mutex (`EFDeskPinsRunning`) enforces a single instance.
+- **Engine thread** (`src/engine.rs`, reused from the verified Slint work)
+  owns hotkeys, pin windows, the click overlay and the Auto-Pin hook.  The UI
+  sends `Command` values and polls `Event` values through channels.
+
+## Dialogs
+
+`src/dialog.rs` contains a small toolkit that builds a `DLGTEMPLATE` in
+memory and populates it with native controls at runtime.  The dialogs are
+real Win32 dialog windows (`#32770`), and the modal loop calls
+`IsDialogMessage`, so Tab/Shift+Tab, Enter, Esc and mnemonic keys work.
+
+`Options` (`src/options.rs`) is a tabbed dialog with three pages:
+
+- **Pins**: pin colour (with the system colour picker), tracking rate,
+  tray double-click behaviour and "Run on startup".
+- **Hotkeys**: `msctls_hotkey32` controls, read and written with
+  `HKM_GETHOTKEY` / `HKM_SETHOTKEY` (no text parsing).
+- **Language**: Follow Windows / English / 简体中文.
+
+`About` (`src/about.rs`) is also a real dialog with the application icon,
+version, pin count and a `SysLink` pointing at the original project.
+
+## Dark mode
+
+- `DWMWA_USE_IMMERSIVE_DARK_MODE` on the dialog and `WM_SETTINGCHANGE`
+  (`ImmersiveColorSet`) to refresh live.
+- `SetWindowTheme(..., "DarkMode_Explorer")` for the dialog and child
+  controls.
+- `WM_CTLCOLORDLG`, `WM_CTLCOLORSTATIC`, `WM_CTLCOLORBTN`,
+  `WM_CTLCOLOREDIT` and `WM_CTLCOLORLISTBOX` hand out brushes; the dialog
+  also paints its own background in `WM_ERASEBKGND`.
+- Push buttons, the tab strip, the hotkey controls and the language combo
+  are native controls drawn by their parent (`WM_DRAWITEM` / a window
+  subclass) so they do not fall back to light system colours.
+
+## DPI
+
+The manifest requests PerMonitorV2.  Dialog layout uses 96-DPI base
+coordinates scaled with the window DPI; fonts are created at that DPI.
+`WM_DPICHANGED` applies the suggested rectangle and re-runs layout.  This
+was checked on a 150 % display.
+
+## Known limitations
+
+- Classic system UI that Windows itself does not theme stays light in dark
+  mode: message boxes, the tray context menu and `ChooseColor`.  They are
+  deliberately left native.
+- The hotkey control cannot represent the Windows-key modifier.  A
+  Win-modified hotkey configured directly in `config.json` still works, but
+  editing that hotkey in Options drops the Win modifier.
+- Changing the pin colour affects newly created pins; existing pins keep
+  the colour they were created with (the reused engine applies options to
+  new pins and the tracking rate to existing ones).
+- The Auto-Pin rule editor is not part of this batch.  The engine and
+  configuration already support Auto-Pin; only the UI is missing.
+- There is no main window or taskbar button by design: DeskPins lives in
+  the notification area.
+
+## Developer hooks
+
+For UI screenshots only, the binary understands `DESKPINS_DEV_OPTIONS=1`
+and `DESKPINS_DEV_ABOUT=1`, which open the corresponding dialog directly
+after startup.  They do not affect normal operation.
+
+## Build
+
+```powershell
+cargo build --release
+```
+
+The application has no third-party GUI dependencies.  The release profile
+uses size-optimised code generation, LTO, a single codegen unit and symbol
+stripping.
