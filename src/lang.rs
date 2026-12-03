@@ -10,8 +10,7 @@ use crate::win32_raw::LOCALE_NAME_MAX_LENGTH;
 
 static STRINGS: LazyLock<RwLock<HashMap<String, String>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
-static CURRENT_LANG: LazyLock<RwLock<String>> =
-    LazyLock::new(|| RwLock::new(String::new()));
+static CURRENT_LANG: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
 
 /// Language definitions embedded at compile time.
 const LANG_EN: &str = include_str!("../resources/lang/en.json");
@@ -52,6 +51,7 @@ pub fn get_fmt(key: &str, arg: &str) -> String {
 }
 
 /// Get the current language code.
+#[allow(dead_code)]
 pub fn current_lang() -> String {
     CURRENT_LANG.read().unwrap().clone()
 }
@@ -69,12 +69,4 @@ fn system_language() -> String {
         }
     }
     "en".to_string()
-}
-
-/// List of available language codes (for the settings UI).
-pub fn available_languages() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("en", "English"),
-        ("zh-CN", "简体中文"),
-    ]
 }

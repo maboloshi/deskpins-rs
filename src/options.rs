@@ -1,0 +1,1566 @@
+//! Native Options dialog: a real Win32 dialog with a tab control and three
+//! pages (Pins / Hotkeys / Language).
+
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect,
+    DrawTextW, EndPaint, FillRect, HBRUSH, HDC, HFONT, InvalidateRect, PAINTSTRUCT, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    RegSetValueExW,
+};
+use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
+use windows::Win32::UI::Controls::{
+    BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, HKM_GETHOTKEY, HKM_SETHOTKEY, HOTKEY_CLASS,
+    HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_SELECTED, TCIF_TEXT, TCITEMW,
+    TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMSIZE, TCM_SETITEMW,
+    TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
+    CallWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt, GetParent,
+    GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetDlgItemInt, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS,
+    WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETTINGCHANGE,
+};
+use windows::core::PCWSTR;
+
+use crate::config::{Config, HotkeyDef};
+use crate::dialog::{self, ChildSpec, DialogTemplate, IDCANCEL};
+use crate::lang;
+use crate::theme::{self, Brushes, Palette};
+
+const CLIENT_W: i32 = 420;
+const CLIENT_H: i32 = 300;
+
+const IDC_TAB: i32 = 100;
+const IDC_PAGE_PANEL: i32 = 101;
+const IDC_GROUP_PIN: i32 = 110;
+const IDC_COLOR_LABEL: i32 = 111;
+const IDC_COLOR_SWATCH: i32 = 112;
+const IDC_CHANGE_COLOR: i32 = 113;
+const IDC_TRACK_LABEL: i32 = 114;
+const IDC_TRACK_EDIT: i32 = 115;
+const IDC_TRACK_SPIN: i32 = 116;
+const IDC_TRACK_MS: i32 = 117;
+const IDC_GROUP_TRAY: i32 = 118;
+const IDC_DOUBLE_CLICK: i32 = 119;
+const IDC_GROUP_SYSTEM: i32 = 120;
+const IDC_STARTUP: i32 = 121;
+
+const IDC_HOTKEYS_ENABLE: i32 = 130;
+const IDC_GROUP_HOTKEYS: i32 = 131;
+const IDC_HK_ENTER_LABEL: i32 = 132;
+const IDC_HK_ENTER: i32 = 133;
+const IDC_HK_TOGGLE_LABEL: i32 = 134;
+const IDC_HK_TOGGLE: i32 = 135;
+const IDC_HK_HINT: i32 = 136;
+
+const IDC_LANG_LABEL: i32 = 140;
+const IDC_LANG_COMBO: i32 = 141;
+const IDC_LANG_NOTE: i32 = 142;
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const WM_CTLCOLORDLG: u32 = 0x0136;
+const WM_CTLCOLORSCROLLBAR: u32 = 0x0137;
+const DM_SETDEFID: u32 = 0x0402;
+
+#[derive(Default)]
+struct Controls {
+    tab: HWND,
+    panel: HWND,
+    ok: HWND,
+    cancel: HWND,
+
+    group_pin: HWND,
+    color_label: HWND,
+    swatch: HWND,
+    change_color: HWND,
+    track_label: HWND,
+    track_edit: HWND,
+    track_spin: HWND,
+    track_ms: HWND,
+    group_tray: HWND,
+    double_click: HWND,
+    group_system: HWND,
+    startup: HWND,
+
+    hotkeys_enable: HWND,
+    group_hotkeys: HWND,
+    hk_enter_label: HWND,
+    hk_enter: HWND,
+    hk_toggle_label: HWND,
+    hk_toggle: HWND,
+    hk_hint: HWND,
+
+    lang_label: HWND,
+    lang_combo: HWND,
+    lang_note: HWND,
+
+    pins_page: Vec<HWND>,
+    hotkeys_page: Vec<HWND>,
+    language_page: Vec<HWND>,
+}
+
+struct OptionsState {
+    dlg: HWND,
+    cfg: Config,
+    result: Option<Config>,
+    dpi: u32,
+    font: HFONT,
+    brushes: Brushes,
+    swatch_brush: HBRUSH,
+    controls: Controls,
+    page: i32,
+}
+
+impl OptionsState {
+    fn new(cfg: Config) -> Self {
+        Self {
+            dlg: HWND::default(),
+            cfg,
+            result: None,
+            dpi: 96,
+            font: HFONT::default(),
+            brushes: Brushes::new(Palette::current()),
+            swatch_brush: HBRUSH::default(),
+            controls: Controls::default(),
+            page: 0,
+        }
+    }
+
+    fn set_dpi(&mut self, dpi: u32) {
+        if dpi == self.dpi && !self.font.is_invalid() {
+            return;
+        }
+        self.dpi = dpi.max(96);
+        let old = self.font;
+        self.font = dialog::create_ui_font(self.dpi, false);
+        for control in self.all_controls() {
+            dialog::set_font(control, self.font);
+        }
+        dialog::destroy_font(old);
+    }
+
+    fn all_controls(&self) -> Vec<HWND> {
+        let mut all = vec![self.controls.tab, self.controls.ok, self.controls.cancel];
+        all.push(self.controls.panel);
+        all.extend(self.controls.pins_page.iter().copied());
+        all.extend(self.controls.hotkeys_page.iter().copied());
+        all.extend(self.controls.language_page.iter().copied());
+        all
+    }
+
+    fn create_controls(&mut self) {
+        let dlg = self.dlg;
+        let font = self.font;
+        let dpi = self.dpi;
+        let mut c = Controls::default();
+
+        let mk = |class: PCWSTR,
+                  text: &str,
+                  style: u32,
+                  id: i32,
+                  x: i32,
+                  y: i32,
+                  w: i32,
+                  h: i32|
+         -> HWND {
+            dialog::create_child(
+                dlg,
+                &ChildSpec {
+                    class,
+                    text: text.to_string(),
+                    style,
+                    ex_style: 0,
+                    id,
+                    x: dialog::scale(x, dpi),
+                    y: dialog::scale(y, dpi),
+                    width: dialog::scale(w, dpi),
+                    height: dialog::scale(h, dpi),
+                },
+                font,
+            )
+        };
+
+        let group = windows::core::w!("BUTTON");
+        let label = windows::core::w!("STATIC");
+        let button = windows::core::w!("BUTTON");
+        let edit = windows::core::w!("EDIT");
+
+        c.tab = mk(
+            windows::core::w!("SysTabControl32"),
+            "",
+            dialog::WS_TABSTOP
+                | dialog::TCS_HOTTRACK
+                | dialog::TCS_OWNERDRAWFIXED
+                | dialog::TCS_FIXEDWIDTH,
+            IDC_TAB,
+            10,
+            10,
+            400,
+            238,
+        );
+        unsafe {
+            SendMessageW(
+                c.tab,
+                TCM_SETITEMSIZE,
+                WPARAM(0),
+                LPARAM(((dialog::scale(24, dpi) << 16) | dialog::scale(133, dpi)) as isize),
+            );
+        }
+        c.panel = mk(
+            label,
+            " ",
+            dialog::SS_LEFT | dialog::WS_CLIPSIBLINGS,
+            IDC_PAGE_PANEL,
+            11,
+            38,
+            398,
+            209,
+        );
+
+        // --- Pins page ---
+        c.group_pin = mk(
+            group,
+            "",
+            dialog::BS_GROUPBOX,
+            IDC_GROUP_PIN,
+            18,
+            44,
+            384,
+            78,
+        );
+        c.color_label = mk(label, "", dialog::SS_LEFT, IDC_COLOR_LABEL, 28, 62, 104, 22);
+        c.swatch = mk(
+            label,
+            "",
+            dialog::SS_SUNKEN,
+            IDC_COLOR_SWATCH,
+            136,
+            60,
+            46,
+            22,
+        );
+        c.change_color = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_CHANGE_COLOR,
+            192,
+            59,
+            102,
+            24,
+        );
+        c.track_label = mk(label, "", dialog::SS_LEFT, IDC_TRACK_LABEL, 28, 92, 100, 22);
+        c.track_edit = mk(
+            edit,
+            "",
+            dialog::WS_TABSTOP | dialog::WS_BORDER | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
+            IDC_TRACK_EDIT,
+            136,
+            90,
+            58,
+            24,
+        );
+        c.track_spin = mk(
+            windows::core::w!("msctls_updown32"),
+            "",
+            dialog::UDS_SETBUDDYINT | dialog::UDS_ARROWKEYS,
+            IDC_TRACK_SPIN,
+            194,
+            90,
+            20,
+            24,
+        );
+        c.track_ms = mk(label, "", dialog::SS_LEFT, IDC_TRACK_MS, 220, 92, 60, 22);
+        c.group_tray = mk(
+            group,
+            "",
+            dialog::BS_GROUPBOX,
+            IDC_GROUP_TRAY,
+            18,
+            130,
+            384,
+            56,
+        );
+        c.double_click = mk(
+            button,
+            "",
+            dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
+            IDC_DOUBLE_CLICK,
+            28,
+            150,
+            364,
+            22,
+        );
+        c.group_system = mk(
+            group,
+            "",
+            dialog::BS_GROUPBOX,
+            IDC_GROUP_SYSTEM,
+            18,
+            194,
+            384,
+            48,
+        );
+        c.startup = mk(
+            button,
+            "",
+            dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
+            IDC_STARTUP,
+            28,
+            210,
+            340,
+            22,
+        );
+
+        c.pins_page = vec![
+            c.group_pin,
+            c.color_label,
+            c.swatch,
+            c.change_color,
+            c.track_label,
+            c.track_edit,
+            c.track_spin,
+            c.track_ms,
+            c.group_tray,
+            c.double_click,
+            c.group_system,
+            c.startup,
+        ];
+
+        // --- Hotkeys page ---
+        c.hotkeys_enable = mk(
+            button,
+            "",
+            dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
+            IDC_HOTKEYS_ENABLE,
+            28,
+            46,
+            300,
+            22,
+        );
+        c.group_hotkeys = mk(
+            group,
+            "",
+            dialog::BS_GROUPBOX,
+            IDC_GROUP_HOTKEYS,
+            18,
+            76,
+            384,
+            104,
+        );
+        c.hk_enter_label = mk(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_HK_ENTER_LABEL,
+            28,
+            98,
+            132,
+            22,
+        );
+        c.hk_enter = mk(
+            HOTKEY_CLASS,
+            "",
+            dialog::WS_TABSTOP,
+            IDC_HK_ENTER,
+            168,
+            96,
+            220,
+            26,
+        );
+        c.hk_toggle_label = mk(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_HK_TOGGLE_LABEL,
+            28,
+            134,
+            132,
+            22,
+        );
+        c.hk_toggle = mk(
+            HOTKEY_CLASS,
+            "",
+            dialog::WS_TABSTOP,
+            IDC_HK_TOGGLE,
+            168,
+            132,
+            220,
+            26,
+        );
+        c.hk_hint = mk(label, "", dialog::SS_LEFT, IDC_HK_HINT, 28, 186, 364, 44);
+
+        c.hotkeys_page = vec![
+            c.hotkeys_enable,
+            c.group_hotkeys,
+            c.hk_enter_label,
+            c.hk_enter,
+            c.hk_toggle_label,
+            c.hk_toggle,
+            c.hk_hint,
+        ];
+
+        // --- Language page ---
+        c.lang_label = mk(label, "", dialog::SS_LEFT, IDC_LANG_LABEL, 28, 60, 136, 22);
+        c.lang_combo = mk(
+            windows::core::w!("COMBOBOX"),
+            "",
+            dialog::WS_TABSTOP | dialog::WS_VSCROLL | dialog::CBS_DROPDOWNLIST,
+            IDC_LANG_COMBO,
+            168,
+            58,
+            220,
+            200,
+        );
+        c.lang_note = mk(label, "", dialog::SS_LEFT, IDC_LANG_NOTE, 28, 104, 364, 44);
+        c.language_page = vec![c.lang_label, c.lang_combo, c.lang_note];
+
+        // --- Buttons ---
+        c.ok = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            dialog::IDOK,
+            228,
+            262,
+            84,
+            28,
+        );
+        c.cancel = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDCANCEL,
+            320,
+            262,
+            84,
+            28,
+        );
+
+        unsafe {
+            SendMessageW(dlg, DM_SETDEFID, WPARAM(dialog::IDOK as usize), LPARAM(0));
+            SendMessageW(
+                c.track_spin,
+                UDM_SETBUDDY,
+                WPARAM(c.track_edit.0 as usize),
+                LPARAM(0),
+            );
+            SendMessageW(c.track_spin, UDM_SETRANGE32, WPARAM(5), LPARAM(1000));
+        }
+
+        self.controls = c;
+        unsafe {
+            install_hotkey_paint(self.controls.hk_enter);
+            install_hotkey_paint(self.controls.hk_toggle);
+            install_combo_paint(self.controls.lang_combo);
+        }
+        self.set_tab_items();
+        self.load_values();
+        self.show_page(0);
+        self.apply_texts();
+        self.apply_theme();
+        self.ensure_z_order();
+    }
+
+    fn set_tab_items(&self) {
+        for index in 0..3 {
+            self.set_tab_item(index, true);
+        }
+        unsafe {
+            SendMessageW(self.controls.tab, TCM_SETCURSEL, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    fn ensure_z_order(&self) {
+        unsafe {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            // The tab body is painted by the panel, which must sit above the
+            // tab control but below every page control.
+            let _ = SetWindowPos(self.controls.tab, HWND_BOTTOM, 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(self.controls.panel, HWND_TOP, 0, 0, 0, 0, flags);
+            for control in self
+                .controls
+                .pins_page
+                .iter()
+                .chain(self.controls.hotkeys_page.iter())
+                .chain(self.controls.language_page.iter())
+            {
+                let _ = SetWindowPos(*control, HWND_TOP, 0, 0, 0, 0, flags);
+            }
+            let _ = SetWindowPos(self.controls.ok, HWND_TOP, 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(self.controls.cancel, HWND_TOP, 0, 0, 0, 0, flags);
+        }
+    }
+
+    fn set_tab_item(&self, index: usize, insert: bool) {
+        let labels = [
+            lang::get("opt_pins"),
+            lang::get("opt_hotkeys"),
+            lang::get("opt_lang"),
+        ];
+        let mut text: Vec<u16> = labels[index].encode_utf16().collect();
+        let item = TCITEMW {
+            mask: TCIF_TEXT,
+            pszText: windows::core::PWSTR(text.as_mut_ptr()),
+            cchTextMax: text.len() as i32,
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(
+                self.controls.tab,
+                if insert {
+                    TCM_INSERTITEMW
+                } else {
+                    TCM_SETITEMW
+                },
+                WPARAM(index),
+                LPARAM(&item as *const _ as isize),
+            );
+        }
+    }
+
+    fn load_values(&self) {
+        let dlg = self.dlg;
+        unsafe {
+            let _ = SetDlgItemInt(dlg, IDC_TRACK_EDIT, self.cfg.track_rate, false);
+            SendMessageW(
+                self.controls.track_spin,
+                UDM_SETPOS32,
+                WPARAM(0),
+                LPARAM(self.cfg.track_rate as isize),
+            );
+            check(self.controls.double_click, self.cfg.double_click_tray);
+            check(self.controls.startup, self.cfg.run_on_startup);
+            check(self.controls.hotkeys_enable, self.cfg.hotkeys_enabled);
+        }
+        set_hotkey(self.controls.hk_enter, &self.cfg.hotkey_enter_pin);
+        set_hotkey(self.controls.hk_toggle, &self.cfg.hotkey_toggle_pin);
+
+        let combo = self.controls.lang_combo;
+        unsafe {
+            SendMessageW(combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
+            for index in 0..3 {
+                let text = dialog::wide(&language_label(index));
+                SendMessageW(
+                    combo,
+                    CB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(text.as_ptr() as isize),
+                );
+            }
+            SendMessageW(
+                combo,
+                CB_SETCURSEL,
+                WPARAM(language_index(&self.cfg.language) as usize),
+                LPARAM(0),
+            );
+        }
+    }
+
+    fn apply_texts(&self) {
+        dialog::set_text(self.dlg, &lang::get("options_title"));
+
+        dialog::set_text(
+            self.controls.color_label,
+            &dialog::with_mnemonic(&lang::get("opt_pin_color"), 'P'),
+        );
+        dialog::set_text(
+            self.controls.change_color,
+            &dialog::with_mnemonic(&lang::get("opt_change"), 'C'),
+        );
+        dialog::set_text(
+            self.controls.track_label,
+            &dialog::with_mnemonic(&lang::get("opt_track_rate"), 'T'),
+        );
+        dialog::set_text(self.controls.track_ms, &lang::get("opt_ms"));
+        dialog::set_text(self.controls.group_tray, &lang::get("section_tray"));
+        dialog::set_text(
+            self.controls.double_click,
+            &dialog::with_mnemonic(&lang::get("opt_double_click"), 'D'),
+        );
+        dialog::set_text(self.controls.group_system, &lang::get("section_system"));
+        dialog::set_text(
+            self.controls.startup,
+            &dialog::with_mnemonic(&lang::get("opt_run_on_startup"), 'R'),
+        );
+
+        dialog::set_text(
+            self.controls.hotkeys_enable,
+            &dialog::with_mnemonic(&lang::get("opt_hotkeys_enable"), 'E'),
+        );
+        dialog::set_text(self.controls.group_hotkeys, &lang::get("section_hotkeys"));
+        dialog::set_text(
+            self.controls.hk_enter_label,
+            &dialog::with_mnemonic(&lang::get("opt_hotkey_new_pin"), 'N'),
+        );
+        dialog::set_text(
+            self.controls.hk_toggle_label,
+            &dialog::with_mnemonic(&lang::get("opt_hotkey_toggle"), 'G'),
+        );
+        dialog::set_text(self.controls.hk_hint, &lang::get("opt_hotkey_hint"));
+
+        dialog::set_text(
+            self.controls.lang_label,
+            &dialog::with_mnemonic(&lang::get("opt_ui_language"), 'L'),
+        );
+        dialog::set_text(self.controls.lang_note, &lang::get("opt_lang_note"));
+
+        dialog::set_text(
+            self.controls.ok,
+            &dialog::with_mnemonic(&lang::get("btn_ok"), 'O'),
+        );
+        dialog::set_text(
+            self.controls.cancel,
+            &dialog::with_mnemonic(&lang::get("btn_cancel"), 'C'),
+        );
+    }
+
+    fn apply_theme(&self) {
+        let palette = self.brushes.palette;
+        theme::apply_window_theme(self.dlg, palette.dark);
+        for control in self.all_controls() {
+            // The themed combo box always paints a light field; fall back to
+            // the classic control so WM_CTLCOLOR brushes can darken it.
+            if control == self.controls.lang_combo {
+                theme::apply_control_theme(control, false);
+            } else {
+                theme::apply_control_theme(control, palette.dark);
+            }
+            unsafe {
+                let _ = InvalidateRect(control, None, true);
+            }
+        }
+        dialog_invalidate(self.dlg);
+    }
+
+    fn refresh_theme(&mut self) {
+        self.brushes.recreate(Palette::current());
+        self.recreate_swatch();
+        self.apply_theme();
+        dialog_invalidate(self.dlg);
+    }
+
+    fn recreate_swatch(&mut self) {
+        if !self.swatch_brush.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(self.swatch_brush);
+            }
+        }
+        self.swatch_brush = unsafe {
+            windows::Win32::Graphics::Gdi::CreateSolidBrush(COLORREF(self.cfg.pin_color))
+        };
+    }
+
+    fn show_page(&mut self, page: i32) {
+        self.page = page.clamp(0, 2);
+        for (index, controls) in [
+            &self.controls.pins_page,
+            &self.controls.hotkeys_page,
+            &self.controls.language_page,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for control in controls {
+                dialog::show(*control, index as i32 == self.page);
+            }
+        }
+        let first = match self.page {
+            0 => self.controls.change_color,
+            1 => self.controls.hotkeys_enable,
+            _ => self.controls.lang_combo,
+        };
+        unsafe {
+            let _ = SetFocus(first);
+        }
+    }
+
+    fn layout(&self) {
+        let d = self.dpi;
+        let s = |v: i32| dialog::scale(v, d);
+        let p = |control: HWND, x: i32, y: i32, w: i32, h: i32| {
+            dialog::place(control, s(x), s(y), s(w), s(h));
+        };
+
+        p(self.controls.tab, 10, 10, 400, 238);
+        let item_width = s(133);
+        let item_height = s(24);
+        unsafe {
+            SendMessageW(
+                self.controls.tab,
+                TCM_SETITEMSIZE,
+                WPARAM(0),
+                LPARAM((item_height << 16 | item_width) as isize),
+            );
+        }
+        self.fit_tab_width();
+        p(self.controls.panel, 10, 38, 400, 210);
+
+        p(self.controls.group_pin, 18, 44, 384, 78);
+        p(self.controls.color_label, 28, 62, 104, 22);
+        p(self.controls.swatch, 136, 60, 46, 22);
+        p(self.controls.change_color, 192, 59, 102, 24);
+        p(self.controls.track_label, 28, 92, 100, 22);
+        p(self.controls.track_edit, 136, 90, 58, 24);
+        p(self.controls.track_spin, 194, 90, 20, 24);
+        p(self.controls.track_ms, 220, 92, 60, 22);
+        p(self.controls.group_tray, 18, 130, 384, 56);
+        p(self.controls.double_click, 28, 150, 364, 22);
+        p(self.controls.group_system, 18, 194, 384, 48);
+        p(self.controls.startup, 28, 210, 340, 22);
+
+        p(self.controls.hotkeys_enable, 28, 46, 300, 22);
+        p(self.controls.group_hotkeys, 18, 76, 384, 104);
+        p(self.controls.hk_enter_label, 28, 98, 132, 22);
+        p(self.controls.hk_enter, 168, 96, 220, 26);
+        p(self.controls.hk_toggle_label, 28, 134, 132, 22);
+        p(self.controls.hk_toggle, 168, 132, 220, 26);
+        p(self.controls.hk_hint, 28, 186, 364, 44);
+
+        p(self.controls.lang_label, 28, 60, 136, 22);
+        p(self.controls.lang_combo, 168, 58, 220, 200);
+        p(self.controls.lang_note, 28, 104, 364, 44);
+
+        p(self.controls.ok, 228, 262, 84, 28);
+        p(self.controls.cancel, 320, 262, 84, 28);
+    }
+
+    /// Shrink the tab control to the width of its three tabs so no light
+    /// header strip remains to the right of them.
+    fn fit_tab_width(&self) {
+        let tab = self.controls.tab;
+        let mut rect = RECT::default();
+        let ok = unsafe {
+            SendMessageW(
+                tab,
+                TCM_GETITEMRECT,
+                WPARAM(2),
+                LPARAM(&mut rect as *mut _ as isize),
+            )
+            .0 != 0
+        };
+        if !ok || rect.right <= 0 {
+            return;
+        }
+        let width = rect.right + dialog::scale(8, self.dpi);
+        unsafe {
+            let _ = SetWindowPos(
+                tab,
+                HWND_TOP,
+                dialog::scale(10, self.dpi),
+                dialog::scale(10, self.dpi),
+                width,
+                dialog::scale(238, self.dpi),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    fn handle_command(&mut self, id: i32) -> bool {
+        match id {
+            dialog::IDOK => {
+                self.commit();
+                true
+            }
+            IDCANCEL => {
+                dialog::close(self.dlg);
+                true
+            }
+            IDC_CHANGE_COLOR => {
+                if let Some(bgr) = pick_color(self.dlg, self.cfg.pin_color) {
+                    self.cfg.pin_color = bgr;
+                    self.recreate_swatch();
+                    dialog_invalidate(self.controls.swatch);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn draw_tab_item(&self, item: &DRAWITEMSTRUCT) {
+        let palette = self.brushes.palette;
+        let index = item.itemID as i32;
+        if !(0..3).contains(&index) {
+            dialog::fill_solid(item.hDC, &item.rcItem, palette.window_bg);
+            return;
+        }
+        let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
+        let background = if selected {
+            palette.window_bg
+        } else {
+            palette.button_bg
+        };
+        dialog::fill_solid(item.hDC, &item.rcItem, background);
+        let labels = [
+            lang::get("opt_pins"),
+            lang::get("opt_hotkeys"),
+            lang::get("opt_lang"),
+        ];
+        let mut text = dialog::wide(&labels[index as usize]);
+        let text_len = text.len().saturating_sub(1);
+        let mut rect = item.rcItem;
+        rect.left += 4;
+        rect.right -= 4;
+        unsafe {
+            SetTextColor(item.hDC, COLORREF(palette.text));
+            SetBkMode(item.hDC, TRANSPARENT);
+            let _ = DrawTextW(
+                item.hDC,
+                &mut text[..text_len],
+                &mut rect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+    }
+
+    fn commit(&mut self) {
+        let rate = unsafe { GetDlgItemInt(self.dlg, IDC_TRACK_EDIT, None, false) };
+        if !(5..=1000).contains(&rate) {
+            dialog::message_box(self.dlg, &lang::get("err_track_rate"), true);
+            unsafe {
+                let _ = SetFocus(self.controls.track_edit);
+            }
+            return;
+        }
+
+        let enter = read_hotkey(self.controls.hk_enter);
+        let toggle = read_hotkey(self.controls.hk_toggle);
+        if [&enter, &toggle]
+            .iter()
+            .any(|hotkey| hotkey.vk != 0 && hotkey.modifiers == 0)
+        {
+            dialog::message_box(self.dlg, &lang::get("err_hotkey_format"), true);
+            return;
+        }
+
+        let mut cfg = self.cfg.clone();
+        cfg.track_rate = rate;
+        cfg.double_click_tray = checked(self.controls.double_click);
+        let startup = checked(self.controls.startup);
+        if startup != cfg.run_on_startup {
+            set_startup(startup);
+            cfg.run_on_startup = startup;
+        }
+        cfg.hotkeys_enabled = checked(self.controls.hotkeys_enable);
+        cfg.hotkey_enter_pin = enter;
+        cfg.hotkey_toggle_pin = toggle;
+        let selected = unsafe {
+            SendMessageW(self.controls.lang_combo, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32
+        };
+        cfg.language = language_code(if selected < 0 { 0 } else { selected });
+
+        if cfg.save().is_err() {
+            dialog::message_box(self.dlg, &lang::get("err_save_config"), true);
+            return;
+        }
+
+        self.result = Some(cfg);
+        dialog::close(self.dlg);
+    }
+}
+
+impl Drop for OptionsState {
+    fn drop(&mut self) {
+        if !self.swatch_brush.is_invalid() {
+            unsafe {
+                let _ = DeleteObject(self.swatch_brush);
+            }
+        }
+        dialog::destroy_font(self.font);
+    }
+}
+
+// --- Entry point ---
+
+pub fn show(parent: HWND, cfg: &Config) -> Option<Config> {
+    let style = dialog::WS_POPUP | dialog::WS_CAPTION | dialog::WS_SYSMENU | dialog::DS_MODALFRAME;
+    let template = DialogTemplate::new(
+        style | dialog::DS_SETFONT,
+        dialog::WS_EX_DLGMODALFRAME | dialog::WS_EX_CONTROLPARENT,
+        260,
+        190,
+    );
+    let state = Box::new(OptionsState::new(cfg.clone()));
+    let state_ptr = Box::into_raw(state);
+
+    let Some(dlg) = dialog::create_dialog(
+        &template,
+        parent,
+        Some(options_proc),
+        state_ptr as *mut c_void,
+    ) else {
+        unsafe {
+            drop(Box::from_raw(state_ptr));
+        }
+        dialog::message_box(parent, &lang::get("err_wnd_class"), true);
+        return None;
+    };
+
+    dialog::center_dialog(dlg, CLIENT_W, CLIENT_H, style, dialog::WS_EX_DLGMODALFRAME);
+
+    unsafe {
+        let state = &mut *state_ptr;
+        state.dlg = dlg;
+        let dpi = GetDpiForWindow(dlg).max(96);
+        state.set_dpi(dpi);
+        state.layout();
+        let _ = ShowWindow(dlg, SW_SHOW);
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dlg);
+        let _ = SetFocus(state.controls.change_color);
+    }
+
+    let quit = dialog::run_modal_loop(dlg);
+    dialog::close(dlg);
+
+    let mut state = unsafe { Box::from_raw(state_ptr) };
+    let result = state.result.take();
+    if !quit {
+        // The application is shutting down; do not apply new options.
+        return None;
+    }
+    result
+}
+
+fn dialog_invalidate(hwnd: HWND) {
+    unsafe {
+        let _ = InvalidateRect(hwnd, None, true);
+    }
+}
+
+// --- Window procedure ---
+
+unsafe extern "system" fn options_proc(
+    dlg: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> isize {
+    if msg == WM_INITDIALOG {
+        let state = lparam.0 as *mut OptionsState;
+        if state.is_null() {
+            return 0;
+        }
+        dialog::set_state(dlg, state as *mut c_void);
+        let state = &mut *state;
+        state.dlg = dlg;
+        state.dpi = GetDpiForWindow(dlg).max(96);
+        state.font = dialog::create_ui_font(state.dpi, false);
+        state.recreate_swatch();
+        state.create_controls();
+        state.layout();
+        return 1;
+    }
+
+    let ptr = dialog::state_ptr::<OptionsState>(dlg);
+    if ptr.is_null() {
+        return 0;
+    }
+    let state = &mut *ptr;
+
+    match msg {
+        WM_COMMAND => {
+            let id = (wparam.0 as u32 & 0xFFFF) as i32;
+            if state.handle_command(id) { 1 } else { 0 }
+        }
+        WM_NOTIFY => {
+            let hdr = &*(lparam.0 as *const NMHDR);
+            if hdr.code == TCN_SELCHANGE {
+                let index =
+                    SendMessageW(state.controls.tab, TCM_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
+                state.show_page(index);
+            }
+            0
+        }
+        WM_DRAWITEM => {
+            let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+            match item.CtlID as i32 {
+                IDC_TAB => state.draw_tab_item(item),
+                id if id == dialog::IDOK || id == IDCANCEL || id == IDC_CHANGE_COLOR => {
+                    let text = dialog::window_text(item.hwndItem);
+                    dialog::draw_push_button(
+                        item.hDC,
+                        &item.rcItem,
+                        &text,
+                        item.itemState.0,
+                        &state.brushes.palette,
+                    );
+                }
+                _ => {}
+            }
+            1
+        }
+        WM_DPICHANGED => {
+            let rect = &*(lparam.0 as *const RECT);
+            dialog::resize_for_dpi(dlg, *rect);
+            state.set_dpi(GetDpiForWindow(dlg).max(96));
+            state.layout();
+            0
+        }
+        WM_SETTINGCHANGE => {
+            if theme::is_theme_change_message(lparam.0) {
+                state.refresh_theme();
+            }
+            0
+        }
+        WM_CTLCOLORSTATIC => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let control = HWND(lparam.0 as *mut c_void);
+            let palette = state.brushes.palette;
+            SetTextColor(hdc, COLORREF(palette.text));
+            SetBkColor(hdc, COLORREF(palette.window_bg));
+            if control == state.controls.swatch {
+                SetBkColor(hdc, COLORREF(state.cfg.pin_color));
+                return state.swatch_brush.0 as isize;
+            }
+            state.brushes.window().0 as isize
+        }
+        WM_CTLCOLORDLG => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let palette = state.brushes.palette;
+            SetTextColor(hdc, COLORREF(palette.text));
+            SetBkColor(hdc, COLORREF(palette.window_bg));
+            state.brushes.window().0 as isize
+        }
+        WM_CTLCOLORBTN => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let control = HWND(lparam.0 as *mut c_void);
+            let palette = state.brushes.palette;
+            SetTextColor(hdc, COLORREF(palette.text));
+            let is_push = control == state.controls.ok
+                || control == state.controls.cancel
+                || control == state.controls.change_color;
+            if is_push {
+                SetBkColor(hdc, COLORREF(palette.button_bg));
+                state.brushes.button().0 as isize
+            } else {
+                SetBkColor(hdc, COLORREF(palette.window_bg));
+                state.brushes.window().0 as isize
+            }
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSCROLLBAR => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let palette = state.brushes.palette;
+            SetTextColor(hdc, COLORREF(palette.text));
+            SetBkColor(hdc, COLORREF(palette.control_bg));
+            state.brushes.control().0 as isize
+        }
+        WM_ERASEBKGND => {
+            let hdc = HDC(wparam.0 as *mut c_void);
+            let mut rect = RECT::default();
+            if GetClientRect(dlg, &mut rect).is_ok() {
+                FillRect(hdc, &rect, state.brushes.window());
+            }
+            1
+        }
+        WM_CLOSE => {
+            dialog::close(dlg);
+            0
+        }
+        WM_DESTROY => 0,
+        _ => 0,
+    }
+}
+
+// --- Helpers ---
+
+fn language_label(index: i32) -> String {
+    match index {
+        0 => lang::get("opt_language_system"),
+        2 => "简体中文".to_string(),
+        _ => "English".to_string(),
+    }
+}
+
+fn language_index(code: &str) -> i32 {
+    if code.is_empty() {
+        0
+    } else if code.starts_with("zh") {
+        2
+    } else {
+        1
+    }
+}
+
+fn language_code(index: i32) -> String {
+    match index {
+        0 => String::new(),
+        2 => "zh-CN".to_string(),
+        _ => "en".to_string(),
+    }
+}
+
+fn checked(control: HWND) -> bool {
+    unsafe { SendMessageW(control, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 as u32 == BST_CHECKED.0 }
+}
+
+fn check(control: HWND, value: bool) {
+    unsafe {
+        SendMessageW(
+            control,
+            BM_SETCHECK,
+            WPARAM(if value {
+                BST_CHECKED.0 as usize
+            } else {
+                BST_UNCHECKED.0 as usize
+            }),
+            LPARAM(0),
+        );
+    }
+}
+
+fn set_hotkey(control: HWND, hotkey: &HotkeyDef) {
+    let packed = hotkey_to_control(hotkey);
+    unsafe {
+        SendMessageW(control, HKM_SETHOTKEY, WPARAM(packed as usize), LPARAM(0));
+    }
+}
+
+fn hotkey_to_control(hotkey: &HotkeyDef) -> u32 {
+    let mut flags = 0u32;
+    if hotkey.modifiers & 0x0004 != 0 {
+        flags |= HOTKEYF_SHIFT;
+    }
+    if hotkey.modifiers & 0x0002 != 0 {
+        flags |= HOTKEYF_CONTROL;
+    }
+    if hotkey.modifiers & 0x0001 != 0 {
+        flags |= HOTKEYF_ALT;
+    }
+    ((flags & 0xFF) << 8) | (hotkey.vk & 0xFF)
+}
+
+fn read_hotkey(control: HWND) -> HotkeyDef {
+    let raw = unsafe { SendMessageW(control, HKM_GETHOTKEY, WPARAM(0), LPARAM(0)) }.0 as u32;
+    hotkey_from_control(raw)
+}
+
+fn hotkey_from_control(raw: u32) -> HotkeyDef {
+    let vk = raw & 0xFF;
+    let flags = (raw >> 8) & 0xFF;
+    if vk == 0 {
+        return HotkeyDef::none();
+    }
+    let mut modifiers = 0u32;
+    if flags & HOTKEYF_CONTROL != 0 {
+        modifiers |= 0x0002;
+    }
+    if flags & HOTKEYF_ALT != 0 {
+        modifiers |= 0x0001;
+    }
+    if flags & HOTKEYF_SHIFT != 0 {
+        modifiers |= 0x0004;
+    }
+    HotkeyDef { vk, modifiers }
+}
+
+fn pick_color(owner: HWND, current_bgr: u32) -> Option<u32> {
+    let mut custom = [COLORREF(0); 16];
+    let mut cc = CHOOSECOLORW {
+        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: owner,
+        rgbResult: COLORREF(bgr_to_rgb(current_bgr)),
+        lpCustColors: custom.as_mut_ptr(),
+        Flags: CC_RGBINIT | CC_FULLOPEN,
+        ..Default::default()
+    };
+    if unsafe { ChooseColorW(&mut cc).as_bool() } {
+        Some(rgb_to_bgr(cc.rgbResult.0))
+    } else {
+        None
+    }
+}
+
+fn bgr_to_rgb(bgr: u32) -> u32 {
+    ((bgr & 0xFF) << 16) | (bgr & 0xFF00) | ((bgr >> 16) & 0xFF)
+}
+
+fn rgb_to_bgr(rgb: u32) -> u32 {
+    ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
+}
+
+fn set_startup(enable: bool) {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let key = dialog::wide(RUN_KEY);
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR::from_raw(key.as_ptr()),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return;
+        }
+        let name = dialog::wide("DeskPins");
+        if enable {
+            if let Ok(exe) = std::env::current_exe() {
+                let quoted = format!("\"{}\"", exe.display());
+                let utf16: Vec<u16> = quoted.encode_utf16().collect();
+                let bytes = std::slice::from_raw_parts(
+                    utf16.as_ptr() as *const u8,
+                    utf16.len() * std::mem::size_of::<u16>(),
+                );
+                let _ = RegSetValueExW(
+                    hkey,
+                    PCWSTR::from_raw(name.as_ptr()),
+                    0,
+                    REG_SZ,
+                    Some(bytes),
+                );
+            }
+        } else {
+            let _ = RegDeleteValueW(hkey, PCWSTR::from_raw(name.as_ptr()));
+        }
+        let _ = RegCloseKey(hkey);
+    }
+}
+
+// --- Hotkey control painting ---
+
+type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+unsafe fn install_hotkey_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hotkey_paint_proc as *const () as isize);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+}
+
+fn options_state(hwnd: HWND) -> Option<&'static OptionsState> {
+    let parent = unsafe { GetParent(hwnd) }.unwrap_or_default();
+    if parent.is_invalid() {
+        return None;
+    }
+    let ptr = dialog::state_ptr::<OptionsState>(parent);
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { &*ptr })
+    }
+}
+
+unsafe extern "system" fn hotkey_paint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(std::mem::transmute::<usize, WndProc>(previous))
+    };
+
+    match msg {
+        WM_ERASEBKGND => {
+            if let Some(state) = options_state(hwnd) {
+                let hdc = HDC(wparam.0 as *mut c_void);
+                let mut rect = RECT::default();
+                if GetClientRect(hwnd, &mut rect).is_ok() {
+                    FillRect(hdc, &rect, state.brushes.control());
+                }
+            }
+            LRESULT(1)
+        }
+        WM_PAINT => {
+            paint_hotkey(hwnd);
+            LRESULT(0)
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let result = CallWindowProcW(previous, hwnd, msg, wparam, lparam);
+            let _ = InvalidateRect(hwnd, None, true);
+            result
+        }
+        _ => CallWindowProcW(previous, hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn paint_hotkey(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut paint);
+    let mut rect = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rect);
+    FillRect(hdc, &rect, state.brushes.control());
+
+    let border = if state.brushes.palette.dark {
+        0x5A5A5Au32
+    } else {
+        0xADADADu32
+    };
+    let mut line = rect;
+    line.bottom = line.top + 1;
+    dialog::fill_solid(hdc, &line, border);
+    line = rect;
+    line.top = line.bottom - 1;
+    dialog::fill_solid(hdc, &line, border);
+    line = rect;
+    line.right = line.left + 1;
+    dialog::fill_solid(hdc, &line, border);
+    line = rect;
+    line.left = line.right - 1;
+    dialog::fill_solid(hdc, &line, border);
+
+    let font = HFONT(SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void);
+    let previous_font = if font.is_invalid() {
+        None
+    } else {
+        Some(SelectObject(hdc, font))
+    };
+
+    let text = hotkey_text(hwnd);
+    let mut text_wide = dialog::wide(&text);
+    let text_len = text_wide.len().saturating_sub(1);
+    let mut text_rect = rect;
+    text_rect.left += dialog::scale(5, state.dpi);
+    text_rect.right -= dialog::scale(2, state.dpi);
+    SetTextColor(hdc, COLORREF(state.brushes.palette.text));
+    SetBkMode(hdc, TRANSPARENT);
+    let _ = DrawTextW(
+        hdc,
+        &mut text_wide[..text_len],
+        &mut text_rect,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    if GetFocus() == hwnd {
+        let mut focus = rect;
+        focus.left += dialog::scale(2, state.dpi);
+        focus.top += dialog::scale(2, state.dpi);
+        focus.right -= dialog::scale(2, state.dpi);
+        focus.bottom -= dialog::scale(2, state.dpi);
+        let _ = DrawFocusRect(hdc, &focus);
+    }
+    if let Some(previous_font) = previous_font {
+        SelectObject(hdc, previous_font);
+    }
+    let _ = EndPaint(hwnd, &paint);
+}
+
+fn hotkey_text(hwnd: HWND) -> String {
+    let raw = unsafe { SendMessageW(hwnd, HKM_GETHOTKEY, WPARAM(0), LPARAM(0)) }.0 as u32;
+    let vk = raw & 0xFF;
+    let flags = (raw >> 8) & 0xFF;
+    if vk == 0 {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    if flags & HOTKEYF_CONTROL != 0 {
+        parts.push("Ctrl".to_string());
+    }
+    if flags & HOTKEYF_ALT != 0 {
+        parts.push("Alt".to_string());
+    }
+    if flags & HOTKEYF_SHIFT != 0 {
+        parts.push("Shift".to_string());
+    }
+    parts.push(key_name(vk));
+    parts.join(" + ")
+}
+
+fn key_name(vk: u32) -> String {
+    match vk {
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x20 => "Space".to_string(),
+        0x09 => "Tab".to_string(),
+        0x0D => "Enter".to_string(),
+        0x1B => "Esc".to_string(),
+        0x25 => "Left".to_string(),
+        0x26 => "Up".to_string(),
+        0x27 => "Right".to_string(),
+        0x28 => "Down".to_string(),
+        v if (0x30..=0x39).contains(&v) || (0x41..=0x5A).contains(&v) => {
+            char::from_u32(v).map(|c| c.to_string()).unwrap_or_default()
+        }
+        v => format!("VK {v:02X}"),
+    }
+}
+
+// --- Combo box painting ---
+
+unsafe fn install_combo_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, combo_paint_proc as *const () as isize);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+}
+
+unsafe extern "system" fn combo_paint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize;
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(std::mem::transmute::<usize, WndProc>(previous))
+    };
+
+    match msg {
+        WM_ERASEBKGND => {
+            if let Some(state) = options_state(hwnd) {
+                let hdc = HDC(wparam.0 as *mut c_void);
+                let mut rect = RECT::default();
+                if GetClientRect(hwnd, &mut rect).is_ok() {
+                    FillRect(hdc, &rect, state.brushes.control());
+                }
+            }
+            LRESULT(1)
+        }
+        WM_PAINT => {
+            paint_combo(hwnd);
+            LRESULT(0)
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let result = CallWindowProcW(previous, hwnd, msg, wparam, lparam);
+            let _ = InvalidateRect(hwnd, None, true);
+            result
+        }
+        _ => CallWindowProcW(previous, hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe fn paint_combo(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let palette = state.brushes.palette;
+    let dpi = state.dpi;
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = BeginPaint(hwnd, &mut paint);
+    let mut rect = RECT::default();
+    let _ = GetClientRect(hwnd, &mut rect);
+    FillRect(hdc, &rect, state.brushes.control());
+
+    let arrow_width = dialog::scale(20, dpi);
+    let mut arrow_rect = rect;
+    arrow_rect.left = (rect.right - arrow_width).max(rect.left);
+    FillRect(hdc, &arrow_rect, state.brushes.button());
+
+    let border_color = if palette.dark {
+        0x5A5A5Au32
+    } else {
+        0xADADADu32
+    };
+    draw_field_border(hdc, &rect, border_color);
+    let mut separator = rect;
+    separator.left = arrow_rect.left;
+    separator.right = arrow_rect.left + 1;
+    dialog::fill_solid(hdc, &separator, border_color);
+
+    // Down-pointing chevron.
+    let center_x = (arrow_rect.left + arrow_rect.right) / 2;
+    let center_y = (arrow_rect.top + arrow_rect.bottom) / 2;
+    let step = dialog::scale(3, dpi).max(2);
+    for row in 0..4 {
+        let half = dialog::scale(7, dpi) - row * step;
+        if half <= 0 {
+            break;
+        }
+        let bar = windows::Win32::Foundation::RECT {
+            left: center_x - half,
+            top: center_y - dialog::scale(2, dpi) + row * step,
+            right: center_x + half,
+            bottom: center_y - dialog::scale(2, dpi) + (row + 1) * step,
+        };
+        dialog::fill_solid(hdc, &bar, palette.text);
+    }
+
+    let index = SendMessageW(hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
+    let text = language_label(index.max(0));
+    let mut text_wide = dialog::wide(&text);
+    let text_len = text_wide.len().saturating_sub(1);
+    let mut text_rect = rect;
+    text_rect.left += dialog::scale(6, dpi);
+    text_rect.right = arrow_rect.left - dialog::scale(2, dpi);
+    SetTextColor(hdc, COLORREF(palette.text));
+    SetBkMode(hdc, TRANSPARENT);
+    let _ = DrawTextW(
+        hdc,
+        &mut text_wide[..text_len],
+        &mut text_rect,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+    );
+    if GetFocus() == hwnd {
+        let mut focus = rect;
+        focus.left += 2;
+        focus.top += 2;
+        focus.right = arrow_rect.left - 2;
+        focus.bottom -= 2;
+        let _ = DrawFocusRect(hdc, &focus);
+    }
+    let _ = EndPaint(hwnd, &paint);
+}
+
+fn draw_field_border(hdc: HDC, rect: &RECT, color: u32) {
+    let mut line = *rect;
+    line.bottom = line.top + 1;
+    dialog::fill_solid(hdc, &line, color);
+    line = *rect;
+    line.top = line.bottom - 1;
+    dialog::fill_solid(hdc, &line, color);
+    line = *rect;
+    line.right = line.left + 1;
+    dialog::fill_solid(hdc, &line, color);
+    line = *rect;
+    line.left = line.right - 1;
+    dialog::fill_solid(hdc, &line, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_control_round_trip() {
+        let hotkeys = [
+            HotkeyDef {
+                vk: 0x7A,
+                modifiers: 0x0002,
+            },
+            HotkeyDef {
+                vk: 0x7B,
+                modifiers: 0x0001 | 0x0002 | 0x0004,
+            },
+            HotkeyDef::none(),
+        ];
+        for hotkey in hotkeys {
+            let packed = hotkey_to_control(&hotkey);
+            assert_eq!(packed & 0xFF, hotkey.vk & 0xFF);
+            assert_eq!(hotkey_from_control(packed), hotkey);
+        }
+    }
+
+    #[test]
+    fn language_selection_maps_to_config_codes() {
+        assert_eq!(language_index(""), 0);
+        assert_eq!(language_index("zh-CN"), 2);
+        assert_eq!(language_index("en"), 1);
+        assert_eq!(language_code(0), "");
+        assert_eq!(language_code(1), "en");
+        assert_eq!(language_code(2), "zh-CN");
+    }
+
+    #[test]
+    fn hotkey_key_names_are_human_readable() {
+        assert_eq!(key_name(0x70), "F1");
+        assert_eq!(key_name(0x7A), "F11");
+        assert_eq!(key_name(0x41), "A");
+        assert_eq!(key_name(0x31), "1");
+        assert_eq!(key_name(0x20), "Space");
+    }
+}

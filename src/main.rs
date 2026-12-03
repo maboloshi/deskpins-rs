@@ -1,48 +1,44 @@
 //! DeskPins — Pin any window on top.
 //!
-//! Entry point.
+//! The UI runs on the main thread as plain Win32 (tray icon, options and
+//! about dialogs); the pin engine owns a separate message loop thread.
 
 #![windows_subsystem = "windows"]
+#![allow(unsafe_op_in_unsafe_fn)]
 
-use std::os::windows::ffi::OsStrExt;
-
-mod error;
+mod about;
+mod app;
+mod autopin;
 mod config;
+mod dialog;
+mod engine;
+mod error;
+mod hotkey;
 mod lang;
+mod options;
+mod overlay;
+mod pin;
 mod theme;
 mod tray;
-mod pin;
-mod overlay;
-mod hotkey;
-mod autopin;
-mod settings_ui;
-mod app;
 mod win32_raw;
 
 fn main() {
-    // Get the module instance handle via GetModuleHandleW(NULL)
-    let instance = unsafe {
-        windows::Win32::System::LibraryLoader::GetModuleHandleW(
-            windows::core::PCWSTR::null(),
-        )
-        .unwrap_or_default()
-    };
-
-    if let Err(e) = app::run(windows::Win32::Foundation::HINSTANCE(instance.0)) {
-        // Show a simple error message box and exit
-        let msg: Vec<u16> = std::ffi::OsString::from(format!("Failed to start: {}", e))
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+    if let Err(err) = app::run() {
+        let text = format!("Failed to start: {err}");
         unsafe {
             windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
                 None,
-                windows::core::PCWSTR::from_raw(msg.as_ptr()),
-                windows::core::w!("DeskPins Error"),
+                windows::core::PCWSTR::from_raw(wide(&text).as_ptr()),
+                windows::core::PCWSTR::from_raw(wide("DeskPins").as_ptr()),
                 windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR
-                    | windows::Win32::UI::WindowsAndMessaging::MB_OK,
+                    | windows::Win32::UI::WindowsAndMessaging::MB_OK
+                    | windows::Win32::UI::WindowsAndMessaging::MB_TOPMOST,
             );
         }
         std::process::exit(1);
     }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
 }

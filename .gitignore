@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# Local tooling / screenshots
+/.tools/
+
 # Rust backup files
 *.rs.bk
 *.bak

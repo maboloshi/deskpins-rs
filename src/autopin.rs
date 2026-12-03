@@ -5,17 +5,18 @@
 //! checked periodically (via WM_TIMER) against the configured delay
 //! and rule set.
 
-use windows::Win32::UI::Accessibility::{
-    SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowTextW, GetClassNameW, IsWindowVisible, PostMessageW,
-};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetWindowTextW, IsWindowVisible, PostMessageW,
+};
 
 use crate::config::{AutoPinRule, Config};
-use crate::win32_raw::{GetTickCount, GetWindowTextLengthW, EVENT_OBJECT_CREATE, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT};
+use crate::win32_raw::{
+    EVENT_OBJECT_CREATE, GetTickCount, GetWindowTextLengthW, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
+};
 
 /// Message posted to the main window when a new window is created and should be queued.
 pub const WM_QUEUE_WINDOW: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
@@ -26,9 +27,10 @@ struct PendingWindow {
     timestamp: u32,
 }
 
-/// Global state for the auto-pin subsystem.
-/// HWND is stored as isize to satisfy Send + Sync (all access is on the GUI thread).
-static mut AUTOPIN_STATE: Option<AutopinState> = None;
+thread_local! {
+    /// Engine-thread-only state for the auto-pin subsystem.
+    static AUTOPIN_STATE: RefCell<Option<AutopinState>> = const { RefCell::new(None) };
+}
 
 struct AutopinState {
     hook: Option<HWINEVENTHOOK>,
@@ -44,9 +46,7 @@ pub fn init(main_wnd: HWND, config: &Config) -> bool {
         pending: VecDeque::new(),
     };
 
-    unsafe {
-        AUTOPIN_STATE = Some(state);
-    }
+    AUTOPIN_STATE.with(|s| *s.borrow_mut() = Some(state));
 
     if config.autopin_enabled {
         install_hook(main_wnd)
@@ -71,24 +71,24 @@ fn install_hook(_main_wnd: HWND) -> bool {
 
     let ok = !hook.is_invalid();
     if ok {
-        unsafe {
-            if let Some(ref mut state) = AUTOPIN_STATE {
+        AUTOPIN_STATE.with(|s| {
+            if let Some(state) = s.borrow_mut().as_mut() {
                 state.hook = Some(hook);
             }
-        }
+        });
     }
     ok
 }
 
 /// Uninstall the hook and clean up.
 pub fn term() {
-    unsafe {
-        if let Some(ref mut state) = AUTOPIN_STATE {
-            if let Some(hook) = state.hook.take() {
-                UnhookWinEvent(hook);
-            }
+    AUTOPIN_STATE.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut()
+            && let Some(hook) = state.hook.take()
+        {
+            let _ = unsafe { UnhookWinEvent(hook) };
         }
-    }
+    });
 }
 
 /// Process the pending-window queue. Call from a WM_TIMER handler.
@@ -96,8 +96,8 @@ pub fn term() {
 pub fn check_pending(config: &Config) {
     let now = unsafe { GetTickCount() };
 
-    unsafe {
-        if let Some(ref mut state) = AUTOPIN_STATE {
+    AUTOPIN_STATE.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
             let main_wnd = HWND(state.main_wnd as *mut _);
             let mut i = state.pending.len();
             while i > 0 {
@@ -108,30 +108,32 @@ pub fn check_pending(config: &Config) {
                     let hwnd = HWND(entry.hwnd as *mut _);
                     // Check if this window should be pinned
                     if window_matches_rules(hwnd, &config.autopin_rules) {
-                        PostMessageW(
-                            main_wnd,
-                            WM_QUEUE_WINDOW,
-                            WPARAM(entry.hwnd as usize),
-                            LPARAM(0),
-                        );
+                        let _ = unsafe {
+                            PostMessageW(
+                                main_wnd,
+                                WM_QUEUE_WINDOW,
+                                WPARAM(entry.hwnd as usize),
+                                LPARAM(0),
+                            )
+                        };
                     }
                     state.pending.remove(i);
                 }
             }
         }
-    }
+    });
 }
 
 /// Add a window to the pending queue.
 pub fn queue_window(hwnd: HWND) {
-    unsafe {
-        if let Some(ref mut state) = AUTOPIN_STATE {
+    AUTOPIN_STATE.with(|s| {
+        if let Some(state) = s.borrow_mut().as_mut() {
             state.pending.push_back(PendingWindow {
                 hwnd: hwnd.0 as isize,
-                timestamp: GetTickCount(),
+                timestamp: unsafe { GetTickCount() },
             });
         }
-    }
+    });
 }
 
 // --- WinEvent callback ---
@@ -175,10 +177,7 @@ fn wildmatch(pattern: &str, text: &str) -> bool {
     if pattern.is_empty() {
         return true; // empty pattern matches everything
     }
-    wildmatch_impl(
-        &pattern.to_lowercase(),
-        &text.to_lowercase(),
-    )
+    wildmatch_impl(&pattern.to_lowercase(), &text.to_lowercase())
 }
 
 fn wildmatch_impl(p: &str, t: &str) -> bool {

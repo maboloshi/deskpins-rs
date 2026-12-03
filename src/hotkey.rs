@@ -3,12 +3,10 @@
 //! Uses `RegisterHotKey` / `UnregisterHotKey`. Hotkey presses arrive as
 //! `WM_HOTKEY` messages on the registered window.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey,
-    HOT_KEY_MODIFIERS,
-    MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
-};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+};
 
 use crate::config::HotkeyDef;
 
@@ -61,20 +59,25 @@ pub fn register_all(
 }
 
 /// Unregister all hotkeys from a window.
-pub fn unregister_all(hwnd: HWND, hotkeys_enabled: bool, enter_pin: &HotkeyDef, toggle_pin: &HotkeyDef) {
+pub fn unregister_all(
+    hwnd: HWND,
+    hotkeys_enabled: bool,
+    enter_pin: &HotkeyDef,
+    toggle_pin: &HotkeyDef,
+) {
     if !hotkeys_enabled {
         return;
     }
 
     if enter_pin.vk != 0 {
         unsafe {
-            UnregisterHotKey(hwnd, HotkeyId::EnterPinMode as i32);
+            let _ = UnregisterHotKey(hwnd, HotkeyId::EnterPinMode as i32);
         }
     }
 
     if toggle_pin.vk != 0 {
         unsafe {
-            UnregisterHotKey(hwnd, HotkeyId::TogglePin as i32);
+            let _ = UnregisterHotKey(hwnd, HotkeyId::TogglePin as i32);
         }
     }
 }

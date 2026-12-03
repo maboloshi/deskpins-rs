@@ -4,14 +4,17 @@
 //! or not yet included in the windows crate version we target.
 //! All signatures are verified against MSDN.
 
-use windows::Win32::Foundation::{HWND, POINT, HANDLE};
+#![allow(dead_code)]
+#![allow(non_snake_case)]
+
+use windows::Win32::Foundation::{HANDLE, HWND, POINT};
 use windows::Win32::Graphics::Gdi::HRGN;
-use windows::Win32::UI::WindowsAndMessaging::{HICON, HCURSOR, MSG};
+use windows::Win32::UI::WindowsAndMessaging::{HCURSOR, HICON, MSG};
 
 // --- user32.dll ---
 
 #[link(name = "user32")]
-extern "system" {
+unsafe extern "system" {
     /// https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcursorpos
     pub fn SetCursorPos(x: i32, y: i32) -> bool;
 
@@ -60,15 +63,13 @@ extern "system" {
     ) -> HICON;
 
     /// https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-loadcursorfromfilew
-    pub fn LoadCursorFromFileW(
-        lpFileName: windows::core::PCWSTR,
-    ) -> HCURSOR;
+    pub fn LoadCursorFromFileW(lpFileName: windows::core::PCWSTR) -> HCURSOR;
 }
 
 // --- kernel32.dll ---
 
 #[link(name = "kernel32")]
-extern "system" {
+unsafe extern "system" {
     /// https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount
     pub fn GetTickCount() -> u32;
 

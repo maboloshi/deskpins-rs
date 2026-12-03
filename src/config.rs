@@ -26,7 +26,7 @@ impl Default for AutoPinRule {
 }
 
 /// Hotkey definition (modifiers + virtual-key code).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HotkeyDef {
     pub vk: u32,
     pub modifiers: u32,
@@ -34,7 +34,10 @@ pub struct HotkeyDef {
 
 impl HotkeyDef {
     pub fn none() -> Self {
-        Self { vk: 0, modifiers: 0 }
+        Self {
+            vk: 0,
+            modifiers: 0,
+        }
     }
 }
 
@@ -77,7 +80,7 @@ impl Default for Config {
             hotkeys_enabled: true,
             // Ctrl+F11
             hotkey_enter_pin: HotkeyDef {
-                vk: 0x7A, // VK_F11
+                vk: 0x7A,          // VK_F11
                 modifiers: 0x0002, // MOD_CONTROL
             },
             // Ctrl+F12

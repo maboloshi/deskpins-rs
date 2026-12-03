@@ -11,23 +11,22 @@
 //! 4. The user's next click (anywhere) is captured, determines the
 //!    target window, and posts `WM_PIN_REQ` to the callback.
 
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, PostMessageW,
-    RegisterClassExW, SetCursorPos, ShowWindow,
-    WindowFromPoint, WNDCLASSEXW,
-    WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_NCDESTROY, WM_NCCREATE,
-    WM_MOUSEMOVE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
-    SW_SHOW, SetCursor, HCURSOR,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    mouse_event, MOUSEEVENTF_LEFTDOWN,
-};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::core::PCWSTR;
 use std::os::windows::ffi::OsStrExt;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, mouse_event,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HCURSOR, PostMessageW,
+    RegisterClassExW, SW_SHOW, SetCursor, SetCursorPos, ShowWindow, WM_DESTROY, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+};
+use windows::core::PCWSTR;
 
-use crate::win32_raw::{ReleaseCapture, SetCapture, ClientToScreen, SetWindowLongPtrW, GetWindowLongPtrW};
+use crate::win32_raw::{
+    ClientToScreen, GetWindowLongPtrW, ReleaseCapture, SetCapture, SetWindowLongPtrW,
+};
 
 pub const WM_PIN_REQ: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 
@@ -75,7 +74,10 @@ pub fn enter_pin_mode(
             PCWSTR::from_raw(name.as_ptr()),
             windows::core::w!("DeskPinOverlay"),
             WS_POPUP | WS_VISIBLE,
-            OVERLAY_X, OVERLAY_Y, 1, 1,
+            OVERLAY_X,
+            OVERLAY_Y,
+            1,
+            1,
             None,
             None,
             instance,
@@ -101,7 +103,9 @@ pub fn enter_pin_mode(
     }
 
     // Show the overlay …
-    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+    }
 
     // … then synthesise a left-button-down on it so that its WM_LBUTTONDOWN
     // handler calls SetCapture.  This mirrors the original DeskPins
@@ -116,19 +120,6 @@ pub fn enter_pin_mode(
     }
 
     Some(hwnd)
-}
-
-pub fn is_active() -> bool {
-    let name = to_wide("DeskPinsOverlayWnd");
-    unsafe {
-        match windows::Win32::UI::WindowsAndMessaging::FindWindowW(
-            PCWSTR::from_raw(name.as_ptr()),
-            PCWSTR::null(),
-        ) {
-            Ok(h) => !h.is_invalid(),
-            _ => false,
-        }
-    }
 }
 
 unsafe extern "system" fn overlay_window_proc(
@@ -178,7 +169,7 @@ unsafe extern "system" fn overlay_window_proc(
             let hit = WindowFromPoint(screen_pt);
 
             if !hit.is_invalid() {
-                PostMessageW(
+                let _ = PostMessageW(
                     data.callback_wnd,
                     WM_PIN_REQ,
                     WPARAM(screen_pt.x as usize),
@@ -194,6 +185,11 @@ unsafe extern "system" fn overlay_window_proc(
         WM_RBUTTONDOWN => {
             ReleaseCapture();
             let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+
+        WM_DESTROY => {
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
             LRESULT(0)
         }
 
@@ -234,9 +230,7 @@ fn load_cursor_from_bytes(data: &[u8]) -> HCURSOR {
         .chain(std::iter::once(0))
         .collect();
     let cursor = unsafe {
-        crate::win32_raw::LoadCursorFromFileW(
-            windows::core::PCWSTR::from_raw(wide.as_ptr()),
-        )
+        crate::win32_raw::LoadCursorFromFileW(windows::core::PCWSTR::from_raw(wide.as_ptr()))
     };
     let _ = std::fs::remove_file(&path);
     if cursor.is_invalid() {
