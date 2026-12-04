@@ -399,20 +399,17 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
     true
 }
 
+/// Destroys every pin window.
+///
+/// This runs on the shutdown path, before the engine thread is joined, so it
+/// must not be able to spin forever: a `while (FindWindowW(...))` loop would
+/// retry the same window endlessly if `DestroyWindow` ever failed, leaving the
+/// process unable to exit.  Take a snapshot instead and stop at the first
+/// window that refuses to die.
 pub fn remove_all_pins() {
-    loop {
-        let name = class_name();
-        let found = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::FindWindowW(
-                PCWSTR::from_raw(name.as_ptr()),
-                PCWSTR::null(),
-            )
-        };
-        match found {
-            Ok(h) if !h.is_invalid() => {
-                let _ = unsafe { DestroyWindow(h) };
-            }
-            _ => break,
+    for pin in enumerate_pins() {
+        if unsafe { DestroyWindow(pin) }.is_err() {
+            break;
         }
     }
 }
