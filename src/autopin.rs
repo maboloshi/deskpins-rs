@@ -14,16 +14,15 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, PostMessageW,
+    EVENT_OBJECT_CREATE, GA_ROOT, GetAncestor, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW,
+    WINEVENT_OUTOFCONTEXT,
 };
 
 use crate::config::{AutoPinRule, Config};
-use crate::win32_raw::{
-    EVENT_OBJECT_CREATE, GetTickCount, GetWindowTextLengthW, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
-};
 
 /// Message posted to the main window when a new window is created and should be queued.
 pub const WM_QUEUE_WINDOW: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
@@ -181,7 +180,7 @@ unsafe extern "system" fn win_event_proc(
     _event_thread: u32,
     _event_time: u32,
 ) {
-    if event != EVENT_OBJECT_CREATE || id_object != OBJID_WINDOW || hwnd.is_invalid() {
+    if event != EVENT_OBJECT_CREATE || id_object != OBJID_WINDOW.0 || hwnd.is_invalid() {
         return;
     }
 

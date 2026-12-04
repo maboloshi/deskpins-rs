@@ -26,15 +26,15 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateDialogIndirectParamW, CreateWindowExW, DLGPROC, DLGTEMPLATE, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, IsDialogMessageW, IsWindow, MB_ICONERROR,
-    MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW, PostQuitMessage,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, TranslateMessage,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETFONT, WM_SETFONT,
+    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, IsDialogMessageW, IsWindow,
+    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
+    PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
+    WM_GETFONT, WM_SETFONT,
 };
 use windows::core::PCWSTR;
 
 use crate::theme::{Palette, rgb};
-use crate::win32_raw::{GetWindowLongPtrW, SetWindowLongPtrW};
 
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
@@ -186,12 +186,12 @@ pub fn run_modal_loop(dlg: HWND) -> bool {
 
 pub fn set_state(hwnd: HWND, state: *mut c_void) {
     unsafe {
-        SetWindowLongPtrW(hwnd, DWLP_USER, state as isize);
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER), state as isize);
     }
 }
 
 pub fn state_ptr<T>(hwnd: HWND) -> *mut T {
-    unsafe { GetWindowLongPtrW(hwnd, DWLP_USER) as *mut T }
+    unsafe { GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER)) as *mut T }
 }
 
 // --- DPI helpers ---

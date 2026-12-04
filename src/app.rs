@@ -4,14 +4,19 @@
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+    WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage,
-    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, LoadIconW, MSG,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
+    TranslateMessage, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -23,12 +28,11 @@ use crate::error::{Error, Result};
 use crate::lang;
 use crate::options;
 use crate::tray::{self, TrayAction, TrayIcon};
-use crate::win32_raw::{CloseHandle, CreateMutexW, GetLastError, LoadIconW, MAKEINTRESOURCEW};
+use crate::win32_raw::MAKEINTRESOURCEW;
 
 const TIMER_POLL: usize = 1;
 const POLL_INTERVAL_MS: u32 = 80;
 const CLASS_NAME: &str = "DeskPinsMainWnd";
-const ERROR_ALREADY_EXISTS: u32 = 183;
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
 /// Two shell notifications for one physical gesture arrive back to back;
@@ -89,13 +93,15 @@ pub fn run() -> Result<()> {
 
     // Single instance: keep the mutex alive for the whole process.
     let name = dialog::wide("EFDeskPinsRunning");
-    let mutex = unsafe { CreateMutexW(std::ptr::null(), false, PCWSTR::from_raw(name.as_ptr())) };
-    if mutex.is_invalid() {
+    let Ok(mutex) = (unsafe { CreateMutexW(None, false, PCWSTR::from_raw(name.as_ptr())) }) else {
         // Without the mutex two instances would share the engine state, so
         // refuse to start instead of silently dropping the guarantee.
         return Err(Error::App(lang::get("err_single_instance")));
-    }
+    };
     let _instance_guard = InstanceGuard(mutex);
+    // Only meaningful for the handle that was just returned: Windows sets
+    // `ERROR_ALREADY_EXISTS` when this call opened an existing mutex.  The
+    // windows crate's wrapper reads the error but never resets it.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         dialog::message_box(HWND::default(), &lang::get("err_already_running"), false);
         return Ok(());
@@ -145,7 +151,7 @@ pub fn run() -> Result<()> {
         }
     };
 
-    let icon = unsafe { LoadIconW(instance, MAKEINTRESOURCEW(1)) };
+    let icon = unsafe { LoadIconW(instance, MAKEINTRESOURCEW(1)) }.unwrap_or_default();
     let mut tray = TrayIcon::new(hwnd, icon);
     if !tray.add() {
         dialog::message_box(hwnd, &lang::get("err_tray_icon"), true);
@@ -197,7 +203,7 @@ pub fn run() -> Result<()> {
 
 fn register_main_class(instance: HINSTANCE) {
     let class = dialog::wide(CLASS_NAME);
-    let icon = unsafe { LoadIconW(instance, MAKEINTRESOURCEW(1)) };
+    let icon = unsafe { LoadIconW(instance, MAKEINTRESOURCEW(1)) }.unwrap_or_default();
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         style: CS_HREDRAW | CS_VREDRAW,

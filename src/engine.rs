@@ -14,8 +14,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW,
     FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW,
     GetWindowLongPtrW, HWND_MESSAGE, IsWindow, KillTimer, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_APP,
-    WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
+    RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_DESTROY, WM_HOTKEY, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_POPUP, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w as wstr};
 
@@ -187,7 +188,7 @@ fn engine_main(
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            let _ = crate::win32_raw::TranslateMessage(&msg);
+            let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 

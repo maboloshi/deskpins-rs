@@ -13,21 +13,20 @@
 
 use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, VK_ESCAPE, mouse_event,
+    GetAsyncKeyState, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, ReleaseCapture, SetCapture,
+    VK_ESCAPE, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyCursor, DestroyWindow, GetCursorPos, HCURSOR,
-    KillTimer, PostMessageW, RegisterClassExW, SW_SHOWNOACTIVATE, SetCursor, SetCursorPos,
-    SetTimer, ShowWindow, WM_CAPTURECHANGED, WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE,
-    WM_NCDESTROY, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, DestroyCursor, DestroyWindow, GetCursorPos, GetWindowLongPtrW,
+    HCURSOR, KillTimer, LoadCursorFromFileW, PostMessageW, RegisterClassExW, SW_SHOWNOACTIVATE,
+    SetCursor, SetCursorPos, SetTimer, SetWindowLongPtrW, ShowWindow, WINDOW_LONG_PTR_INDEX,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
+    WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::PCWSTR;
-
-use crate::win32_raw::{
-    ClientToScreen, GetWindowLongPtrW, ReleaseCapture, SetCapture, SetWindowLongPtrW,
-};
 
 pub const WM_PIN_REQ: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 
@@ -47,12 +46,12 @@ const ESC_POLL_INTERVAL_MS: u32 = 100;
 const CLOSING_SLOT: i32 = std::mem::size_of::<*mut std::ffi::c_void>() as i32;
 
 unsafe fn is_closing(hwnd: HWND) -> bool {
-    unsafe { GetWindowLongPtrW(hwnd, CLOSING_SLOT) != 0 }
+    unsafe { GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(CLOSING_SLOT)) != 0 }
 }
 
 unsafe fn mark_closing(hwnd: HWND) {
     unsafe {
-        SetWindowLongPtrW(hwnd, CLOSING_SLOT, 1);
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(CLOSING_SLOT), 1);
     }
 }
 
@@ -128,7 +127,7 @@ pub fn enter_pin_mode(
     });
     let ptr = Box::into_raw(data);
     unsafe {
-        SetWindowLongPtrW(hwnd, 0, ptr as isize);
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), ptr as isize);
     }
 
     // Show the overlay …
@@ -162,7 +161,7 @@ unsafe extern "system" fn overlay_window_proc(
         return LRESULT(1);
     }
 
-    let data_ptr = GetWindowLongPtrW(hwnd, 0) as *mut OverlayData;
+    let data_ptr = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0)) as *mut OverlayData;
 
     if msg == WM_NCDESTROY {
         if !data_ptr.is_null() {
@@ -172,7 +171,7 @@ unsafe extern "system" fn overlay_window_proc(
             if !data.place_cursor.is_invalid() {
                 let _ = DestroyCursor(data.place_cursor);
             }
-            SetWindowLongPtrW(hwnd, 0, 0);
+            SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), 0);
         }
         return LRESULT(0);
     }
@@ -187,7 +186,7 @@ unsafe extern "system" fn overlay_window_proc(
     if msg == WM_CAPTURECHANGED || msg == WM_TIMER {
         if !is_closing(hwnd) && (msg == WM_CAPTURECHANGED || escape_pressed()) {
             mark_closing(hwnd);
-            ReleaseCapture();
+            let _ = ReleaseCapture();
             let _ = DestroyWindow(hwnd);
         }
         return LRESULT(0);
@@ -200,7 +199,7 @@ unsafe extern "system" fn overlay_window_proc(
             if !data.got_init_down {
                 // First click (synthetic): just capture the mouse.
                 data.got_init_down = true;
-                SetCapture(hwnd);
+                let _ = SetCapture(hwnd);
                 return LRESULT(0);
             }
 
@@ -212,7 +211,7 @@ unsafe extern "system" fn overlay_window_proc(
                 y: (((lparam.0 as u32) >> 16) & 0xFFFF) as i16 as i32,
             };
             let mut screen_pt = pt;
-            ClientToScreen(hwnd, &mut screen_pt);
+            let _ = ClientToScreen(hwnd, &mut screen_pt);
 
             let hit = WindowFromPoint(screen_pt);
 
@@ -226,14 +225,14 @@ unsafe extern "system" fn overlay_window_proc(
             }
 
             mark_closing(hwnd);
-            ReleaseCapture();
+            let _ = ReleaseCapture();
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
 
         WM_RBUTTONDOWN => {
             mark_closing(hwnd);
-            ReleaseCapture();
+            let _ = ReleaseCapture();
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
@@ -280,15 +279,10 @@ fn load_cursor_from_bytes(data: &[u8]) -> HCURSOR {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let cursor = unsafe {
-        crate::win32_raw::LoadCursorFromFileW(windows::core::PCWSTR::from_raw(wide.as_ptr()))
-    };
+    let cursor =
+        unsafe { LoadCursorFromFileW(PCWSTR::from_raw(wide.as_ptr())).unwrap_or_default() };
     let _ = std::fs::remove_file(&path);
-    if cursor.is_invalid() {
-        HCURSOR::default()
-    } else {
-        cursor
-    }
+    cursor
 }
 
 fn to_wide(s: &str) -> Vec<u16> {

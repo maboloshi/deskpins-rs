@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
-use crate::win32_raw::LOCALE_NAME_MAX_LENGTH;
+use windows::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
 
 static STRINGS: LazyLock<RwLock<HashMap<String, String>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));

@@ -15,15 +15,16 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CBM_INIT, CombineRgn, CreateCompatibleDC, CreateDIBitmap, CreateRectRgn,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, RGN_OR, ReleaseDC, SRCCOPY,
-    SelectObject, StretchBlt,
+    SelectObject, SetWindowRgn, StretchBlt,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GWL_EXSTYLE, GetWindowLongW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsIconic, IsWindow, IsWindowVisible, KillTimer, PostMessageW, RegisterClassExW, SM_CXSIZE,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CREATE, WM_DESTROY,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GWL_EXSTYLE, GWL_STYLE,
+    GetWindowLongPtrW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, KillTimer,
+    LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CREATE, WM_DESTROY,
     WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -33,7 +34,6 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::OnceLock;
 
 use crate::theme;
-use crate::win32_raw::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowRgn};
 
 // --- App messages (must match app.rs) ---
 pub const WM_PIN_STATUS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -332,7 +332,7 @@ pub fn create_pin(
     });
     let ptr = Box::into_raw(data);
     unsafe {
-        SetWindowLongPtrW(hwnd, 0, ptr as isize);
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), ptr as isize);
     }
 
     let dark = theme::is_dark_mode();
@@ -363,7 +363,7 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
         target
     };
     unsafe {
-        SetWindowLongPtrW(pin, -8, owner.0 as isize);
+        SetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(-8), owner.0 as isize);
     }
 
     let ex_style = unsafe { GetWindowLongW(target, GWL_EXSTYLE) };
@@ -474,11 +474,11 @@ unsafe extern "system" fn pin_window_proc(
         return LRESULT(1);
     }
 
-    let data_ptr = GetWindowLongPtrW(hwnd, 0) as *mut PinData;
+    let data_ptr = GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0)) as *mut PinData;
     if msg == WM_NCDESTROY {
         if !data_ptr.is_null() {
             let _ = Box::from_raw(data_ptr);
-            SetWindowLongPtrW(hwnd, 0, 0);
+            SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), 0);
         }
         return LRESULT(0);
     }
@@ -638,7 +638,7 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
         }
         if IsWindowVisible(c).as_bool() && !IsIconic(c).as_bool() && !is_window_rect_empty(c) {
             data.proxy_wnd = c;
-            SetWindowLongPtrW(pin, -8, c.0 as isize);
+            SetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(-8), c.0 as isize);
             let _ = SetWindowPos(c, pin, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             return true;
         }
@@ -649,7 +649,7 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
 }
 
 unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
-    let style = GetWindowLongW(owner, WINDOW_LONG_PTR_INDEX(GWL_STYLE));
+    let style = GetWindowLongW(owner, GWL_STYLE);
     let ex_style = GetWindowLongW(owner, GWL_EXSTYLE);
 
     let mut btn_count = 0i32;
@@ -724,7 +724,7 @@ unsafe fn size_and_position_pin(pin: HWND, data: &PinData) {
     );
 
     let region = build_scaled_region(gfx, data.scale);
-    SetWindowRgn(pin, region, false);
+    let _ = SetWindowRgn(pin, region, false);
 }
 
 unsafe fn paint_pin(pin: HWND, data: &PinData) {
@@ -767,11 +767,11 @@ unsafe fn paint_pin(pin: HWND, data: &PinData) {
 }
 
 fn get_data(pin: HWND) -> *const PinData {
-    unsafe { GetWindowLongPtrW(pin, 0) as *const PinData }
+    unsafe { GetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(0)) as *const PinData }
 }
 
 fn get_data_mut(pin: HWND) -> *mut PinData {
-    unsafe { GetWindowLongPtrW(pin, 0) as *mut PinData }
+    unsafe { GetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(0)) as *mut PinData }
 }
 
 fn is_window_rect_empty(hwnd: HWND) -> bool {
@@ -796,7 +796,6 @@ static REMOVEPIN_CUR: &[u8] = include_bytes!("../resources/removepin.cur");
 fn load_removepin_cursor() -> windows::Win32::UI::WindowsAndMessaging::HCURSOR {
     use std::io::Write;
     use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
     let mut path = std::env::temp_dir();
     path.push(format!("deskpins_cursor_remove_{}.cur", std::process::id()));
     if let Ok(mut f) = std::fs::File::create(&path) {
@@ -807,13 +806,8 @@ fn load_removepin_cursor() -> windows::Win32::UI::WindowsAndMessaging::HCURSOR {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    let cursor = unsafe {
-        crate::win32_raw::LoadCursorFromFileW(windows::core::PCWSTR::from_raw(wide.as_ptr()))
-    };
+    let cursor =
+        unsafe { LoadCursorFromFileW(PCWSTR::from_raw(wide.as_ptr())).unwrap_or_default() };
     let _ = std::fs::remove_file(&path);
-    if cursor.is_invalid() {
-        HCURSOR::default()
-    } else {
-        cursor
-    }
+    cursor
 }
