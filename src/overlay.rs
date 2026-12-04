@@ -14,13 +14,14 @@
 use std::os::windows::ffi::OsStrExt;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, mouse_event,
+    GetAsyncKeyState, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, VK_ESCAPE, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HCURSOR, PostMessageW,
-    RegisterClassExW, SW_SHOW, SetCursor, SetCursorPos, ShowWindow, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HCURSOR, KillTimer, PostMessageW,
+    RegisterClassExW, SW_SHOW, SetCursor, SetCursorPos, SetTimer, ShowWindow, WM_CAPTURECHANGED,
+    WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_TIMER,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -35,6 +36,30 @@ pub const WM_PIN_REQ: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 const OVERLAY_X: i32 = 100;
 const OVERLAY_Y: i32 = 100;
 
+/// The overlay never takes focus, so `Esc` has to be polled.
+const ESC_POLL_TIMER: usize = 1;
+const ESC_POLL_INTERVAL_MS: u32 = 100;
+
+/// Window extra-byte offset of the "already closing" flag.  `nIndex` is a
+/// byte offset, so this sits right after the `OverlayData` pointer.  It is
+/// read without touching `OverlayData`, which is freed as soon as the window
+/// is destroyed.
+const CLOSING_SLOT: i32 = std::mem::size_of::<*mut std::ffi::c_void>() as i32;
+
+unsafe fn is_closing(hwnd: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd, CLOSING_SLOT) != 0 }
+}
+
+unsafe fn mark_closing(hwnd: HWND) {
+    unsafe {
+        SetWindowLongPtrW(hwnd, CLOSING_SLOT, 1);
+    }
+}
+
+unsafe fn escape_pressed() -> bool {
+    unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000 != 0 }
+}
+
 pub fn register_class(instance: windows::Win32::Foundation::HINSTANCE) -> bool {
     let name = to_wide("DeskPinsOverlayWnd");
 
@@ -47,7 +72,8 @@ pub fn register_class(instance: windows::Win32::Foundation::HINSTANCE) -> bool {
         hInstance: instance,
         hCursor: place_cursor,
         lpszClassName: PCWSTR::from_raw(name.as_ptr()),
-        cbWndExtra: std::mem::size_of::<*mut std::ffi::c_void>() as i32,
+        // Slot 0: pointer to OverlayData.  Slot 1: closing flag.
+        cbWndExtra: (2 * std::mem::size_of::<*mut std::ffi::c_void>()) as i32,
         ..Default::default()
     };
     unsafe { RegisterClassExW(&wc) != 0 }
@@ -105,6 +131,7 @@ pub fn enter_pin_mode(
     // Show the overlay …
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
+        SetTimer(hwnd, ESC_POLL_TIMER, ESC_POLL_INTERVAL_MS, None);
     }
 
     // … then synthesise a left-button-down on it so that its WM_LBUTTONDOWN
@@ -145,6 +172,19 @@ unsafe extern "system" fn overlay_window_proc(
     if data_ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
+
+    // Cancellation paths never touch `OverlayData`: `DestroyWindow` frees it,
+    // and `WM_CAPTURECHANGED` is also delivered from inside our own
+    // `ReleaseCapture` call while the data is still borrowed.
+    if msg == WM_CAPTURECHANGED || msg == WM_TIMER {
+        if !is_closing(hwnd) && (msg == WM_CAPTURECHANGED || escape_pressed()) {
+            mark_closing(hwnd);
+            ReleaseCapture();
+            let _ = DestroyWindow(hwnd);
+        }
+        return LRESULT(0);
+    }
+
     let data = &mut *data_ptr;
 
     match msg {
@@ -177,18 +217,21 @@ unsafe extern "system" fn overlay_window_proc(
                 );
             }
 
+            mark_closing(hwnd);
             ReleaseCapture();
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
 
         WM_RBUTTONDOWN => {
+            mark_closing(hwnd);
             ReleaseCapture();
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
 
         WM_DESTROY => {
+            let _ = KillTimer(hwnd, ESC_POLL_TIMER);
             mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
             LRESULT(0)
         }
