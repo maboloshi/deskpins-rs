@@ -6,14 +6,18 @@ the pin engine on its own worker thread.  No GUI framework is involved.
 ## Architecture
 
 - **Main thread** (`src/app.rs`)
-  - A message-only window (`DeskPinsMainWnd`) owns the notification-area
-    icon and hosts the 80 ms `WM_TIMER` that drains engine events.
+  - A hidden top-level window (`DeskPinsMainWnd`) owns the
+    notification-area icon and hosts the 80 ms `WM_TIMER` that drains
+    engine events.  It is a normal (invisible) top-level window rather than
+    a message-only one, because message-only windows do not receive
+    broadcast messages.
   - The notification icon uses `NOTIFYICON_VERSION_4`; the callback decodes
     the v4 event in `LOWORD(lParam)` and the anchor coordinates from
     `wParam`.  The context menu is built from the current pin list, has a
     "Pinned windows" submenu and a default item, and is dismissed correctly
     by restoring the foreground window around `TrackPopupMenu`.
-  - `TaskbarCreated` re-adds the icon after Explorer restarts.
+  - `TaskbarCreated` re-adds the icon after Explorer restarts, and
+    `WM_ENDSESSION` saves the configuration on log-off.
   - A named mutex (`EFDeskPinsRunning`) enforces a single instance.
 - **Engine thread** (`src/engine.rs`, reused from the verified Slint work)
   owns hotkeys, pin windows, the click overlay and the Auto-Pin hook.  The UI

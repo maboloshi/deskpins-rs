@@ -7,11 +7,10 @@ use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARA
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, MSG,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
-    TranslateMessage, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage,
+    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -80,8 +79,17 @@ pub fn run() -> Result<()> {
 
     let mut engine = Engine::spawn(&cfg).map_err(Error::App)?;
 
+    // The `TaskbarCreated` broadcast can only reach a normal top-level
+    // window, so register it before the window exists.
+    let taskbar_created = unsafe {
+        RegisterWindowMessageW(PCWSTR::from_raw(dialog::wide("TaskbarCreated").as_ptr()))
+    };
+
     register_main_class(instance);
     let class = dialog::wide(CLASS_NAME);
+    // A hidden top-level window, not HWND_MESSAGE: message-only windows do
+    // not receive the broadcasts this window needs (TaskbarCreated,
+    // WM_SETTINGCHANGE, WM_ENDSESSION).
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -92,7 +100,7 @@ pub fn run() -> Result<()> {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            HWND_MESSAGE,
+            None,
             None,
             instance,
             None,
@@ -111,10 +119,6 @@ pub fn run() -> Result<()> {
     if !tray.add() {
         dialog::message_box(hwnd, &lang::get("err_tray_icon"), true);
     }
-
-    let taskbar_created = unsafe {
-        RegisterWindowMessageW(PCWSTR::from_raw(dialog::wide("TaskbarCreated").as_ptr()))
-    };
 
     let app = Box::new(App {
         hwnd,
