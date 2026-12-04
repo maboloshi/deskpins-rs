@@ -1,6 +1,8 @@
 //! Main-thread application: message window, tray icon, engine polling and
 //! modal dialog dispatch.
 
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -8,8 +10,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, MSG,
     PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
     TranslateMessage, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -29,6 +31,9 @@ const CLASS_NAME: &str = "DeskPinsMainWnd";
 const ERROR_ALREADY_EXISTS: u32 = 183;
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
+/// Two shell notifications for one physical gesture arrive back to back;
+/// anything closer than this is the same gesture.
+const GESTURE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 struct InstanceGuard(HANDLE);
 
@@ -48,7 +53,8 @@ struct App {
     tray: TrayIcon,
     taskbar_created: u32,
     modal: bool,
-    tray_double_clicked: bool,
+    last_left_click: Option<Instant>,
+    last_menu_open: Option<Instant>,
 }
 
 pub fn run() -> Result<()> {
@@ -118,7 +124,8 @@ pub fn run() -> Result<()> {
         tray,
         taskbar_created,
         modal: false,
-        tray_double_clicked: false,
+        last_left_click: None,
+        last_menu_open: None,
     });
     let app_ptr = Box::into_raw(app);
     unsafe {
@@ -241,25 +248,53 @@ impl App {
         let y = (((wparam.0 as u32) >> 16) & 0xFFFF) as i16 as i32;
 
         match event {
-            WM_LBUTTONUP => {
-                let was_double = std::mem::take(&mut self.tray_double_clicked);
-                if !was_double && !self.cfg.double_click_tray {
-                    self.new_pin();
-                }
-            }
-            WM_LBUTTONDBLCLK => {
-                self.tray_double_clicked = true;
-                if self.cfg.double_click_tray {
-                    self.new_pin();
-                }
-            }
-            WM_RBUTTONDOWN | WM_RBUTTONUP | WM_CONTEXTMENU => {
-                if let Some(action) = tray::show_menu(self.hwnd, &self.pins, x, y) {
-                    self.handle_action(action);
-                }
-            }
-            NIN_SELECT | NIN_KEYSELECT => self.new_pin(),
+            WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => self.tray_left_click(),
+            WM_LBUTTONDBLCLK => self.tray_double_click(),
+            WM_RBUTTONUP | WM_CONTEXTMENU => self.tray_menu(x, y),
             _ => {}
+        }
+    }
+
+    /// The shell reports one left click as both `WM_LBUTTONUP` and
+    /// `NIN_SELECT`; collapse them so the gesture runs once.
+    fn tray_left_click(&mut self) {
+        let now = Instant::now();
+        if self
+            .last_left_click
+            .is_some_and(|last| now.duration_since(last) < GESTURE_DEBOUNCE)
+        {
+            return;
+        }
+        self.last_left_click = Some(now);
+        if !self.cfg.double_click_tray {
+            self.new_pin();
+        }
+    }
+
+    fn tray_double_click(&mut self) {
+        self.last_left_click = Some(Instant::now());
+        if self.cfg.double_click_tray {
+            self.new_pin();
+        }
+    }
+
+    /// The shell reports one right click as both `WM_RBUTTONUP` and
+    /// `WM_CONTEXTMENU`; without the debounce the menu would open twice.
+    fn tray_menu(&mut self, x: i32, y: i32) {
+        let now = Instant::now();
+        if self
+            .last_menu_open
+            .is_some_and(|last| now.duration_since(last) < GESTURE_DEBOUNCE)
+        {
+            return;
+        }
+        self.last_menu_open = Some(now);
+
+        // `TrackPopupMenu` runs its own message loop, so the pin list can be
+        // replaced by the poll timer while the menu is open.
+        let pins = self.pins.clone();
+        if let Some(action) = tray::show_menu(self.hwnd, &pins, x, y) {
+            self.handle_action(action);
         }
     }
 
