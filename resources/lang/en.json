@@ -9,6 +9,7 @@
   "tray_pinned_windows": "Pinned windows",
   "tray_no_pins": "(no pinned windows)",
   "err_already_running": "DeskPins is already running.",
+  "err_single_instance": "Could not create the single-instance lock.",
   "err_wnd_class": "Could not register window class.",
   "err_tray_icon": "Could not add the notification-area icon.",
   "err_hotkey": "Could not register hotkeys.",

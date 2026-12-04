@@ -90,6 +90,11 @@ pub fn run() -> Result<()> {
     // Single instance: keep the mutex alive for the whole process.
     let name = dialog::wide("EFDeskPinsRunning");
     let mutex = unsafe { CreateMutexW(std::ptr::null(), false, PCWSTR::from_raw(name.as_ptr())) };
+    if mutex.is_invalid() {
+        // Without the mutex two instances would share the engine state, so
+        // refuse to start instead of silently dropping the guarantee.
+        return Err(Error::App(lang::get("err_single_instance")));
+    }
     let _instance_guard = InstanceGuard(mutex);
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         dialog::message_box(HWND::default(), &lang::get("err_already_running"), false);
