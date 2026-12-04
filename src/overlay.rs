@@ -18,10 +18,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HCURSOR, KillTimer, PostMessageW,
-    RegisterClassExW, SW_SHOW, SetCursor, SetCursorPos, SetTimer, ShowWindow, WM_CAPTURECHANGED,
-    WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_TIMER,
-    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
-    WindowFromPoint,
+    RegisterClassExW, SW_SHOWNOACTIVATE, SetCursor, SetCursorPos, SetTimer, ShowWindow,
+    WM_CAPTURECHANGED, WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
+    WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -96,10 +96,13 @@ pub fn enter_pin_mode(
 
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
+            // Non-activating: taking the foreground for a 1x1 transparent
+            // window loads the whole text-input stack (and every installed
+            // IME) into the process, which costs tens of megabytes.
+            WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             PCWSTR::from_raw(name.as_ptr()),
             windows::core::w!("DeskPinOverlay"),
-            WS_POPUP | WS_VISIBLE,
+            WS_POPUP,
             OVERLAY_X,
             OVERLAY_Y,
             1,
@@ -130,7 +133,7 @@ pub fn enter_pin_mode(
 
     // Show the overlay …
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(hwnd, ESC_POLL_TIMER, ESC_POLL_INTERVAL_MS, None);
     }
 
