@@ -17,11 +17,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, VK_ESCAPE, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HCURSOR, KillTimer, PostMessageW,
-    RegisterClassExW, SW_SHOWNOACTIVATE, SetCursor, SetCursorPos, SetTimer, ShowWindow,
-    WM_CAPTURECHANGED, WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
-    WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, DestroyCursor, DestroyWindow, GetCursorPos, HCURSOR,
+    KillTimer, PostMessageW, RegisterClassExW, SW_SHOWNOACTIVATE, SetCursor, SetCursorPos,
+    SetTimer, ShowWindow, WM_CAPTURECHANGED, WM_DESTROY, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_NCDESTROY, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
 };
 use windows::core::PCWSTR;
 
@@ -166,7 +166,12 @@ unsafe extern "system" fn overlay_window_proc(
 
     if msg == WM_NCDESTROY {
         if !data_ptr.is_null() {
-            let _ = Box::from_raw(data_ptr);
+            let data = Box::from_raw(data_ptr);
+            // Loaded for this window only; the class cursor is a separate
+            // handle that lives as long as the class does.
+            if !data.place_cursor.is_invalid() {
+                let _ = DestroyCursor(data.place_cursor);
+            }
             SetWindowLongPtrW(hwnd, 0, 0);
         }
         return LRESULT(0);
