@@ -249,7 +249,10 @@ unsafe extern "system" fn engine_proc(
         }
         msg if msg == autopin::WM_QUEUE_WINDOW => {
             let target = HWND(wparam.0 as *mut _);
-            if !target.is_invalid() {
+            // Auto-Pin goes through the same gates as a manual click, minus
+            // the message boxes: a window that is already pinned, the
+            // desktop or the taskbar is skipped silently.
+            if pin_block_reason(target).is_none() {
                 pin_window(ctx, target);
             }
             LRESULT(0)
@@ -420,20 +423,30 @@ unsafe fn handle_pin_request(ctx: &mut Ctx, x: i32, y: i32) {
     }
 
     let target = get_top_parent(hit);
-    if is_desktop(target) {
-        let _ = ctx.events.send(Event::Error("err_cannot_pin_desktop"));
-        return;
-    }
-    if is_taskbar(target) {
-        let _ = ctx.events.send(Event::Error("err_cannot_pin_taskbar"));
-        return;
-    }
-    if has_pin(target) {
-        let _ = ctx.events.send(Event::Error("err_already_topmost"));
+    if let Some(reason) = pin_block_reason(target) {
+        let _ = ctx.events.send(Event::Error(reason));
         return;
     }
 
     pin_window(ctx, target);
+}
+
+/// Why `target` must not be pinned, if it must not be.  The click path turns
+/// the reason into a message box; the Auto-Pin path drops the window silently.
+unsafe fn pin_block_reason(target: HWND) -> Option<&'static str> {
+    if target.is_invalid() || !IsWindow(target).as_bool() {
+        return Some("err_no_window");
+    }
+    if is_desktop(target) {
+        return Some("err_cannot_pin_desktop");
+    }
+    if is_taskbar(target) {
+        return Some("err_cannot_pin_taskbar");
+    }
+    if has_pin(target) {
+        return Some("err_already_topmost");
+    }
+    None
 }
 
 unsafe fn pin_window(ctx: &mut Ctx, target: HWND) {

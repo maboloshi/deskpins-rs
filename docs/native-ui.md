@@ -31,6 +31,23 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   never takes focus) and losing the mouse capture — without those the overlay
   would survive with no way to click it again.
 
+  Each pin repositions itself on a `WM_TIMER` at the configured tracking rate,
+  but only when the caption position actually changed; a pin that sits still
+  costs a few window queries per tick instead of a `SetWindowPos` round trip.
+
+- **Auto-Pin** (`src/autopin.rs`) watches `EVENT_OBJECT_CREATE` on the whole
+  desktop and pins windows that match a rule after a short delay.  The hook
+  deliberately ignores the windows this process creates (pins, the pin-mode
+  overlay, dialogs) and only queues top-level windows, so a broad rule cannot
+  feed on its own pins.  A window is queued once even if it reports creation
+  several times, the queue is capped at 256 entries, and a window that is
+  destroyed during the delay is dropped.  An empty pattern only means "no
+  constraint on that field"; a rule whose title and class patterns are both
+  empty never matches.  The Auto-Pin path goes through the same checks as a
+  manual click — already pinned, desktop, taskbar — but skips silently instead
+  of showing a message box.  The rule editor still has no UI; rules live in
+  `config.json` (see Known limitations).
+
 ## Dialogs
 
 `src/dialog.rs` contains a small toolkit that builds a `DLGTEMPLATE` in
