@@ -32,6 +32,8 @@
   "opt_autopin_enable": "启用自动置顶",
   "opt_autopin_delay": "延迟 (毫秒)",
   "opt_autopin_rules": "规则",
+  "opt_autopin_rules_count": "已启用的规则：{}",
+  "opt_autopin_hint": "自动置顶会把符合规则的新窗口钉住。规则保存在 config.json 中，title_pattern 与 class_pattern 支持 * 和 ? 通配符；两个模式都为空时该规则永不匹配。",
   "opt_hotkeys_enable": "启用热键",
   "opt_hotkey_new_pin": "进入置顶模式",
   "opt_hotkey_toggle": "切换当前窗口",

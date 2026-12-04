@@ -58,10 +58,14 @@ Interactive controls carry `&` accelerators.  Chinese strings use the
 customary `(&X)` suffix (for example `确定(&O)`), so the mnemonics stay
 reachable from a Latin keyboard.
 
-`Options` (`src/options.rs`) is a tabbed dialog with three pages:
+`Options` (`src/options.rs`) is a tabbed dialog with four pages:
 
 - **Pins**: pin colour (with the system colour picker), tracking rate,
   tray double-click behaviour and "Run on startup".
+- **Auto-Pin**: turns Auto-Pin on or off, sets the delay before a matching
+  window is pinned and shows how many enabled rules there are.  Rule editing
+  is still done in `config.json` (see Known limitations), so the page carries
+  a note saying where the rules live and which wildcards they accept.
 - **Hotkeys**: `msctls_hotkey32` controls, read and written with
   `HKM_GETHOTKEY` / `HKM_SETHOTKEY` (no text parsing).  `HKM_SETRULES`
   lists "no modifier" as invalid with `Ctrl` as the substitute, so pressing a
@@ -105,8 +109,11 @@ was checked on a 150 % display.
 - Changing the pin colour affects newly created pins; existing pins keep
   the colour they were created with (the reused engine applies options to
   new pins and the tracking rate to existing ones).
-- The Auto-Pin rule editor is not part of this batch.  The engine and
-  configuration already support Auto-Pin; only the UI is missing.
+- Auto-Pin rules cannot be created or edited in the UI: the Options page
+  switches Auto-Pin on and sets its delay, and the rules themselves live in
+  `config.json` as `title_pattern` / `class_pattern` pairs.  A full editor
+  (list, add/edit/remove, "drag onto a window to capture its title or class")
+  is still to come.
 - There is no main window or taskbar button by design: DeskPins lives in
   the notification area.
 

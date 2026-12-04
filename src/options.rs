@@ -64,6 +64,14 @@ const IDC_HK_TOGGLE_LABEL: i32 = 134;
 const IDC_HK_TOGGLE: i32 = 135;
 const IDC_HK_HINT: i32 = 136;
 
+const IDC_AUTOPIN_ENABLE: i32 = 150;
+const IDC_GROUP_AUTOPIN: i32 = 151;
+const IDC_AUTOPIN_DELAY_LABEL: i32 = 152;
+const IDC_AUTOPIN_DELAY_EDIT: i32 = 153;
+const IDC_AUTOPIN_DELAY_SPIN: i32 = 154;
+const IDC_AUTOPIN_RULES: i32 = 155;
+const IDC_AUTOPIN_HINT: i32 = 156;
+
 const IDC_LANG_LABEL: i32 = 140;
 const IDC_LANG_COMBO: i32 = 141;
 const IDC_LANG_NOTE: i32 = 142;
@@ -101,11 +109,20 @@ struct Controls {
     hk_toggle: HWND,
     hk_hint: HWND,
 
+    autopin_enable: HWND,
+    group_autopin: HWND,
+    autopin_delay_label: HWND,
+    autopin_delay_edit: HWND,
+    autopin_delay_spin: HWND,
+    autopin_rules: HWND,
+    autopin_hint: HWND,
+
     lang_label: HWND,
     lang_combo: HWND,
     lang_note: HWND,
 
     pins_page: Vec<HWND>,
+    autopin_page: Vec<HWND>,
     hotkeys_page: Vec<HWND>,
     language_page: Vec<HWND>,
 }
@@ -154,6 +171,7 @@ impl OptionsState {
         let mut all = vec![self.controls.tab, self.controls.ok, self.controls.cancel];
         all.push(self.controls.panel);
         all.extend(self.controls.pins_page.iter().copied());
+        all.extend(self.controls.autopin_page.iter().copied());
         all.extend(self.controls.hotkeys_page.iter().copied());
         all.extend(self.controls.language_page.iter().copied());
         all
@@ -411,6 +429,87 @@ impl OptionsState {
             c.hk_hint,
         ];
 
+        // --- Auto-Pin page ---
+        c.autopin_enable = mk(
+            button,
+            "",
+            dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
+            IDC_AUTOPIN_ENABLE,
+            28,
+            46,
+            360,
+            22,
+        );
+        c.group_autopin = mk(
+            group,
+            "",
+            dialog::BS_GROUPBOX,
+            IDC_GROUP_AUTOPIN,
+            18,
+            76,
+            384,
+            104,
+        );
+        c.autopin_delay_label = mk(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_AUTOPIN_DELAY_LABEL,
+            28,
+            98,
+            132,
+            22,
+        );
+        c.autopin_delay_edit = mk(
+            edit,
+            "",
+            dialog::WS_TABSTOP | dialog::WS_BORDER | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
+            IDC_AUTOPIN_DELAY_EDIT,
+            168,
+            96,
+            80,
+            24,
+        );
+        c.autopin_delay_spin = mk(
+            windows::core::w!("msctls_updown32"),
+            "",
+            dialog::UDS_SETBUDDYINT | dialog::UDS_ARROWKEYS,
+            IDC_AUTOPIN_DELAY_SPIN,
+            248,
+            96,
+            20,
+            24,
+        );
+        c.autopin_rules = mk(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_AUTOPIN_RULES,
+            28,
+            132,
+            364,
+            22,
+        );
+        c.autopin_hint = mk(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_AUTOPIN_HINT,
+            28,
+            186,
+            364,
+            44,
+        );
+        c.autopin_page = vec![
+            c.autopin_enable,
+            c.group_autopin,
+            c.autopin_delay_label,
+            c.autopin_delay_edit,
+            c.autopin_delay_spin,
+            c.autopin_rules,
+            c.autopin_hint,
+        ];
+
         // --- Language page ---
         c.lang_label = mk(label, "", dialog::SS_LEFT, IDC_LANG_LABEL, 28, 60, 136, 22);
         c.lang_combo = mk(
@@ -457,6 +556,18 @@ impl OptionsState {
                 LPARAM(0),
             );
             SendMessageW(c.track_spin, UDM_SETRANGE32, WPARAM(5), LPARAM(1000));
+            SendMessageW(
+                c.autopin_delay_spin,
+                UDM_SETBUDDY,
+                WPARAM(c.autopin_delay_edit.0 as usize),
+                LPARAM(0),
+            );
+            SendMessageW(
+                c.autopin_delay_spin,
+                UDM_SETRANGE32,
+                WPARAM(10),
+                LPARAM(30000),
+            );
         }
 
         self.controls = c;
@@ -487,7 +598,7 @@ impl OptionsState {
     }
 
     fn set_tab_items(&self) {
-        for index in 0..3 {
+        for index in 0..4 {
             self.set_tab_item(index, true);
         }
         unsafe {
@@ -506,6 +617,7 @@ impl OptionsState {
                 .controls
                 .pins_page
                 .iter()
+                .chain(self.controls.autopin_page.iter())
                 .chain(self.controls.hotkeys_page.iter())
                 .chain(self.controls.language_page.iter())
             {
@@ -519,6 +631,7 @@ impl OptionsState {
     fn set_tab_item(&self, index: usize, insert: bool) {
         let labels = [
             lang::get("opt_pins"),
+            lang::get("opt_autopin"),
             lang::get("opt_hotkeys"),
             lang::get("opt_lang"),
         ];
@@ -556,9 +669,23 @@ impl OptionsState {
             check(self.controls.double_click, self.cfg.double_click_tray);
             check(self.controls.startup, is_startup());
             check(self.controls.hotkeys_enable, self.cfg.hotkeys_enabled);
+            check(self.controls.autopin_enable, self.cfg.autopin_enabled);
+            let _ = SetDlgItemInt(dlg, IDC_AUTOPIN_DELAY_EDIT, self.cfg.autopin_delay, false);
+            SendMessageW(
+                self.controls.autopin_delay_spin,
+                UDM_SETPOS32,
+                WPARAM(0),
+                LPARAM(self.cfg.autopin_delay as isize),
+            );
         }
         set_hotkey(self.controls.hk_enter, &self.cfg.hotkey_enter_pin);
         set_hotkey(self.controls.hk_toggle, &self.cfg.hotkey_toggle_pin);
+
+        let enabled_rules = self.cfg.autopin_rules.iter().filter(|r| r.enabled).count();
+        dialog::set_text(
+            self.controls.autopin_rules,
+            &lang::get_fmt("opt_autopin_rules_count", &enabled_rules.to_string()),
+        );
 
         let combo = self.controls.lang_combo;
         unsafe {
@@ -616,6 +743,17 @@ impl OptionsState {
         );
         dialog::set_text(self.controls.hk_hint, &lang::get("opt_hotkey_hint"));
 
+        dialog::set_text(
+            self.controls.autopin_enable,
+            &dialog::with_mnemonic(&lang::get("opt_autopin_enable"), 'A'),
+        );
+        dialog::set_text(self.controls.group_autopin, &lang::get("opt_autopin_rules"));
+        dialog::set_text(
+            self.controls.autopin_delay_label,
+            &lang::get("opt_autopin_delay"),
+        );
+        dialog::set_text(self.controls.autopin_hint, &lang::get("opt_autopin_hint"));
+
         dialog::set_text(self.controls.lang_label, &lang::get("opt_ui_language"));
         dialog::set_text(self.controls.lang_note, &lang::get("opt_lang_note"));
 
@@ -666,9 +804,10 @@ impl OptionsState {
     }
 
     fn show_page(&mut self, page: i32) {
-        self.page = page.clamp(0, 2);
+        self.page = page.clamp(0, 3);
         for (index, controls) in [
             &self.controls.pins_page,
+            &self.controls.autopin_page,
             &self.controls.hotkeys_page,
             &self.controls.language_page,
         ]
@@ -681,7 +820,8 @@ impl OptionsState {
         }
         let first = match self.page {
             0 => self.controls.change_color,
-            1 => self.controls.hotkeys_enable,
+            1 => self.controls.autopin_enable,
+            2 => self.controls.hotkeys_enable,
             _ => self.controls.lang_combo,
         };
         unsafe {
@@ -697,7 +837,7 @@ impl OptionsState {
         };
 
         p(self.controls.tab, 10, 10, 400, 238);
-        let item_width = s(133);
+        let item_width = s(100);
         let item_height = s(24);
         unsafe {
             SendMessageW(
@@ -731,6 +871,14 @@ impl OptionsState {
         p(self.controls.hk_toggle, 168, 132, 220, 26);
         p(self.controls.hk_hint, 28, 186, 364, 44);
 
+        p(self.controls.autopin_enable, 28, 46, 360, 22);
+        p(self.controls.group_autopin, 18, 76, 384, 104);
+        p(self.controls.autopin_delay_label, 28, 98, 132, 22);
+        p(self.controls.autopin_delay_edit, 168, 96, 80, 24);
+        p(self.controls.autopin_delay_spin, 248, 96, 20, 24);
+        p(self.controls.autopin_rules, 28, 132, 364, 22);
+        p(self.controls.autopin_hint, 28, 186, 364, 58);
+
         p(self.controls.lang_label, 28, 60, 136, 22);
         p(self.controls.lang_combo, 168, 58, 220, 200);
         p(self.controls.lang_note, 28, 104, 364, 44);
@@ -739,7 +887,7 @@ impl OptionsState {
         p(self.controls.cancel, 320, 262, 84, 28);
     }
 
-    /// Shrink the tab control to the width of its three tabs so no light
+    /// Shrink the tab control to the width of its tabs so no light
     /// header strip remains to the right of them.
     fn fit_tab_width(&self) {
         let tab = self.controls.tab;
@@ -748,7 +896,7 @@ impl OptionsState {
             SendMessageW(
                 tab,
                 TCM_GETITEMRECT,
-                WPARAM(2),
+                WPARAM(3),
                 LPARAM(&mut rect as *mut _ as isize),
             )
             .0 != 0
@@ -796,7 +944,7 @@ impl OptionsState {
         let palette = self.brushes.palette;
         let _font = dialog::ControlFont::select(item.hwndItem, item.hDC);
         let index = item.itemID as i32;
-        if !(0..3).contains(&index) {
+        if !(0..4).contains(&index) {
             dialog::fill_solid(item.hDC, &item.rcItem, palette.window_bg);
             return;
         }
@@ -809,6 +957,7 @@ impl OptionsState {
         dialog::fill_solid(item.hDC, &item.rcItem, background);
         let labels = [
             lang::get("opt_pins"),
+            lang::get("opt_autopin"),
             lang::get("opt_hotkeys"),
             lang::get("opt_lang"),
         ];
@@ -864,6 +1013,11 @@ impl OptionsState {
         let startup = checked(self.controls.startup);
         cfg.run_on_startup = startup;
         cfg.hotkeys_enabled = checked(self.controls.hotkeys_enable);
+        cfg.autopin_enabled = checked(self.controls.autopin_enable);
+        // The delay only matters while Auto-Pin is on, and the spin control
+        // already limits the field; clamp the typed value to the same range.
+        cfg.autopin_delay = unsafe { GetDlgItemInt(self.dlg, IDC_AUTOPIN_DELAY_EDIT, None, false) }
+            .clamp(10, 30000);
         cfg.hotkey_enter_pin = enter;
         cfg.hotkey_toggle_pin = toggle;
         let selected = unsafe {

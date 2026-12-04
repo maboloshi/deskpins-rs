@@ -32,6 +32,8 @@
   "opt_autopin_enable": "Enable Auto-Pin",
   "opt_autopin_delay": "Delay (ms)",
   "opt_autopin_rules": "Rules",
+  "opt_autopin_rules_count": "Enabled rules: {}",
+  "opt_autopin_hint": "Auto-Pin pins new windows that match a rule. Rules are stored in config.json; title_pattern and class_pattern accept * and ? wildcards, and a rule whose two patterns are both empty never matches.",
   "opt_hotkeys_enable": "Enable Hotkeys",
   "opt_hotkey_new_pin": "Enter Pin Mode",
   "opt_hotkey_toggle": "Toggle Active Window",
