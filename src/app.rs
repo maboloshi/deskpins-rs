@@ -1,6 +1,7 @@
 //! Main-thread application: message window, tray icon, engine polling and
 //! modal dialog dispatch.
 
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -34,6 +35,31 @@ const NIN_KEYSELECT: u32 = 0x0401;
 /// anything closer than this is the same gesture.
 const GESTURE_DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// How many modal loops (tray menu, Options, About, message boxes) are
+/// currently running.  Their own message loops deliver `WM_TIMER` on this
+/// thread, and draining the engine from inside one of them would hand out a
+/// second `&mut App` while the first is still on the stack.
+static MODAL_DEPTH: AtomicUsize = AtomicUsize::new(0);
+
+/// `RegisterWindowMessageW("TaskbarCreated")` result, read by the window
+/// procedure without going through `App`.
+static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
+
+struct ModalScope;
+
+impl ModalScope {
+    fn enter() -> Self {
+        MODAL_DEPTH.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for ModalScope {
+    fn drop(&mut self) {
+        MODAL_DEPTH.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 struct InstanceGuard(HANDLE);
 
 impl Drop for InstanceGuard {
@@ -50,7 +76,6 @@ struct App {
     cfg: Config,
     pins: Vec<PinInfo>,
     tray: TrayIcon,
-    taskbar_created: u32,
     modal: bool,
     last_left_click: Option<Instant>,
     last_menu_open: Option<Instant>,
@@ -84,6 +109,7 @@ pub fn run() -> Result<()> {
     let taskbar_created = unsafe {
         RegisterWindowMessageW(PCWSTR::from_raw(dialog::wide("TaskbarCreated").as_ptr()))
     };
+    TASKBAR_CREATED_MSG.store(taskbar_created, Ordering::Relaxed);
 
     register_main_class(instance);
     let class = dialog::wide(CLASS_NAME);
@@ -126,7 +152,6 @@ pub fn run() -> Result<()> {
         cfg,
         pins: Vec::new(),
         tray,
-        taskbar_created,
         modal: false,
         last_left_click: None,
         last_menu_open: None,
@@ -203,9 +228,11 @@ impl App {
                     self.update_tip();
                 }
                 Event::Error(key) => {
+                    let _modal = ModalScope::enter();
                     dialog::message_box(self.hwnd, &lang::get(key), true);
                 }
                 Event::Warning(key) => {
+                    let _modal = ModalScope::enter();
                     dialog::message_box(self.hwnd, &lang::get(key), false);
                 }
                 Event::Config(cfg) => self.cfg = cfg,
@@ -226,13 +253,19 @@ impl App {
             return;
         }
         self.modal = true;
-        if let Some(cfg) = options::show(self.hwnd, &self.cfg) {
+        let chosen = {
+            let _modal = ModalScope::enter();
+            options::show(self.hwnd, &self.cfg)
+        };
+        if let Some(cfg) = chosen {
             self.cfg = cfg;
             lang::set_language(&self.cfg.language);
             self.update_tip();
             self.send(Command::Apply(Box::new(self.cfg.clone())));
         }
         self.modal = false;
+        // Events raised while the dialog was open are dispatched now.
+        self.poll_engine();
     }
 
     fn show_about(&mut self) {
@@ -240,7 +273,10 @@ impl App {
             return;
         }
         self.modal = true;
-        about::show(self.hwnd, self.pins.len());
+        {
+            let _modal = ModalScope::enter();
+            about::show(self.hwnd, self.pins.len());
+        }
         self.modal = false;
     }
 
@@ -295,12 +331,17 @@ impl App {
         }
         self.last_menu_open = Some(now);
 
-        // `TrackPopupMenu` runs its own message loop, so the pin list can be
-        // replaced by the poll timer while the menu is open.
+        // `TrackPopupMenu` runs its own message loop, so the pin list is
+        // snapshotted here and the poll timer is kept out of `App` meanwhile.
         let pins = self.pins.clone();
-        if let Some(action) = tray::show_menu(self.hwnd, &pins, x, y) {
+        let chosen = {
+            let _modal = ModalScope::enter();
+            tray::show_menu(self.hwnd, &pins, x, y)
+        };
+        if let Some(action) = chosen {
             self.handle_action(action);
         }
+        self.poll_engine();
     }
 
     fn handle_action(&mut self, action: TrayAction) {
@@ -324,21 +365,24 @@ unsafe extern "system" fn main_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     let app_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
-    let taskbar_created = if app_ptr.is_null() {
-        0
-    } else {
-        (*app_ptr).taskbar_created
-    };
+    let taskbar_created = TASKBAR_CREATED_MSG.load(Ordering::Relaxed);
 
     match msg {
         WM_TIMER => {
-            if wparam.0 == TIMER_POLL && !app_ptr.is_null() {
+            // A modal loop dispatches the poll timer on this same thread; do
+            // not enter `App` again while it is borrowed by the caller.
+            if wparam.0 == TIMER_POLL
+                && !app_ptr.is_null()
+                && MODAL_DEPTH.load(Ordering::Relaxed) == 0
+            {
                 (*app_ptr).poll_engine();
             }
             LRESULT(0)
         }
         msg if msg == tray::WM_TRAYICON && !app_ptr.is_null() => {
-            (*app_ptr).handle_tray(wparam, lparam);
+            if MODAL_DEPTH.load(Ordering::Relaxed) == 0 {
+                (*app_ptr).handle_tray(wparam, lparam);
+            }
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
