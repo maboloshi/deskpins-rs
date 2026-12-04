@@ -25,8 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CREATE, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU,
 };
 use windows::core::PCWSTR;
 
@@ -650,26 +651,7 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
 unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
     let style = GetWindowLongW(owner, GWL_STYLE);
     let ex_style = GetWindowLongW(owner, GWL_EXSTYLE);
-
-    let mut btn_count = 0i32;
-    let has_sysmenu = (style & windows::Win32::UI::WindowsAndMessaging::WS_SYSMENU.0 as i32) != 0;
-    let has_min = (style & windows::Win32::UI::WindowsAndMessaging::WS_MINIMIZEBOX.0 as i32) != 0;
-    let has_max = (style & windows::Win32::UI::WindowsAndMessaging::WS_MAXIMIZEBOX.0 as i32) != 0;
-    let has_help =
-        (ex_style & windows::Win32::UI::WindowsAndMessaging::WS_EX_CONTEXTHELP.0 as i32) != 0;
-
-    if has_sysmenu {
-        btn_count += 1;
-        if has_min {
-            btn_count += 1;
-        }
-        if has_max {
-            btn_count += 1;
-        }
-        if has_help && (!has_min && !has_max) {
-            btn_count += 1;
-        }
-    }
+    let btn_count = caption_button_count(style, ex_style);
 
     let mut pin_rc = RECT::default();
     let mut owner_rc = RECT::default();
@@ -703,6 +685,29 @@ unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
     {
         data.last_pos = Some((x, y));
     }
+}
+
+/// How many caption buttons the window draws, which decides how far left of
+/// the corner the pin sits.
+///
+/// Windows shows "minimise" and "maximise" independently, and the context-help
+/// button only where there is a system menu but neither of those two.  Being
+/// one button off shifts every pin of that window by a whole button width.
+fn caption_button_count(style: i32, ex_style: i32) -> i32 {
+    let style = style as u32;
+    let ex_style = ex_style as u32;
+    if style & WS_SYSMENU.0 == 0 {
+        return 0;
+    }
+    let has_min = style & WS_MINIMIZEBOX.0 != 0;
+    let has_max = style & WS_MAXIMIZEBOX.0 != 0;
+    let mut count = 1;
+    count += i32::from(has_min);
+    count += i32::from(has_max);
+    if ex_style & WS_EX_CONTEXTHELP.0 != 0 && !has_min && !has_max {
+        count += 1;
+    }
+    count
 }
 
 unsafe fn size_and_position_pin(pin: HWND, data: &PinData) {
@@ -809,4 +814,42 @@ fn load_removepin_cursor() -> windows::Win32::UI::WindowsAndMessaging::HCURSOR {
         unsafe { LoadCursorFromFileW(PCWSTR::from_raw(wide.as_ptr())).unwrap_or_default() };
     let _ = std::fs::remove_file(&path);
     cursor
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SYS_MENU: u32 = WS_SYSMENU.0;
+    const MIN: u32 = WS_MINIMIZEBOX.0;
+    const MAX: u32 = WS_MAXIMIZEBOX.0;
+    const HELP: u32 = WS_EX_CONTEXTHELP.0;
+
+    #[test]
+    fn a_window_without_a_system_menu_has_no_caption_buttons() {
+        assert_eq!(caption_button_count(0, 0), 0);
+        assert_eq!(caption_button_count(0, HELP as i32), 0);
+        assert_eq!(caption_button_count(MIN as i32, 0), 0);
+    }
+
+    #[test]
+    fn minimise_and_maximise_each_add_a_button() {
+        assert_eq!(caption_button_count(SYS_MENU as i32, 0), 1);
+        assert_eq!(caption_button_count((SYS_MENU | MIN) as i32, 0), 2);
+        assert_eq!(caption_button_count((SYS_MENU | MAX) as i32, 0), 2);
+        assert_eq!(caption_button_count((SYS_MENU | MIN | MAX) as i32, 0), 3);
+    }
+
+    #[test]
+    fn the_help_button_only_appears_without_minimise_and_maximise() {
+        assert_eq!(caption_button_count(SYS_MENU as i32, HELP as i32), 2);
+        assert_eq!(
+            caption_button_count((SYS_MENU | MIN) as i32, HELP as i32),
+            2
+        );
+        assert_eq!(
+            caption_button_count((SYS_MENU | MIN | MAX) as i32, HELP as i32),
+            3
+        );
+    }
 }
