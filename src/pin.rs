@@ -393,8 +393,10 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
         let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target);
     }
 
-    unsafe {
-        SetTimer(pin, 1, poll_rate_ms, None);
+    // Without the tracking timer the pin would never follow its target nor
+    // notice the target closing; the caller destroys the pin on `false`.
+    if unsafe { SetTimer(pin, 1, poll_rate_ms, None) } == 0 {
+        return false;
     }
     true
 }

@@ -170,7 +170,20 @@ pub fn run() -> Result<()> {
     let app_ptr = Box::into_raw(app);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr as isize);
-        SetTimer(hwnd, TIMER_POLL, POLL_INTERVAL_MS, None);
+    }
+    // `poll_engine` is the only consumer of engine events, so without this
+    // timer the pin list, the tray tooltip and every warning would stop
+    // updating with nothing to indicate why.
+    if unsafe { SetTimer(hwnd, TIMER_POLL, POLL_INTERVAL_MS, None) } == 0 {
+        // Drop the pointer first: WM_DESTROY below would otherwise reach a
+        // freed `App`.
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(hwnd);
+        }
+        let mut app = unsafe { Box::from_raw(app_ptr) };
+        app.shutdown();
+        return Err(Error::App(lang::get("err_timer")));
     }
 
     if std::env::var_os("DESKPINS_DEV_OPTIONS").is_some() {

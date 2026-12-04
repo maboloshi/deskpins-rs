@@ -130,10 +130,19 @@ pub fn enter_pin_mode(
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), ptr as isize);
     }
 
+    // Arm the Esc poll before showing anything: the overlay never takes
+    // focus, so this timer is its only keyboard way out.  If Windows refuses
+    // it, do not put an overlay on screen that cannot be cancelled.
+    if unsafe { SetTimer(hwnd, ESC_POLL_TIMER, ESC_POLL_INTERVAL_MS, None) } == 0 {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        return None;
+    }
+
     // Show the overlay …
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(hwnd, ESC_POLL_TIMER, ESC_POLL_INTERVAL_MS, None);
     }
 
     // … then synthesise a left-button-down on it so that its WM_LBUTTONDOWN

@@ -69,5 +69,7 @@
   "err_hotkey_reverted": "该热键已被其他程序占用，仍使用原来的热键。",
   "err_save_config": "无法保存配置。",
   "err_startup": "无法修改 Windows 开机启动项。",
-  "err_track_rate": "跟踪频率必须在 5 到 1000 毫秒之间。"
+  "err_track_rate": "跟踪频率必须在 5 到 1000 毫秒之间。",
+  "err_timer": "无法启动内部定时器。",
+  "warn_autopin_timer": "Auto-Pin 无法启动定时器，已停用。"
 }

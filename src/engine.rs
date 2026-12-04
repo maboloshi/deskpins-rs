@@ -171,7 +171,7 @@ fn engine_main(
         }
         autopin::init(hwnd, &config);
         if config.autopin_enabled {
-            SetTimer(hwnd, 1, config.autopin_delay, None);
+            arm_autopin_timer(hwnd, &event_tx, config.autopin_delay);
         }
 
         let ctx = Box::new(Ctx {
@@ -376,8 +376,20 @@ unsafe fn apply_config(ctx: &mut Ctx, new_cfg: Config) {
         autopin::term();
         autopin::init(ctx.hwnd, &new_cfg);
         if new_cfg.autopin_enabled {
-            SetTimer(ctx.hwnd, 1, new_cfg.autopin_delay, None);
+            arm_autopin_timer(ctx.hwnd, &ctx.events, new_cfg.autopin_delay);
         }
+    }
+}
+
+/// Arms the Auto-Pin sweep timer.
+///
+/// Nothing else drains the queue of windows waiting out their delay, so when
+/// Windows refuses the timer Auto-Pin would quietly never fire while still
+/// piling entries up.  Shut the hook down and say so instead.
+unsafe fn arm_autopin_timer(hwnd: HWND, events: &Sender<Event>, delay: u32) {
+    if unsafe { SetTimer(hwnd, 1, delay, None) } == 0 {
+        autopin::term();
+        let _ = events.send(Event::Warning("warn_autopin_timer"));
     }
 }
 
