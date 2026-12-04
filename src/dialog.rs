@@ -12,8 +12,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
     DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL, FillRect, GetMonitorInfoW,
-    HBRUSH, HDC, HFONT, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    HBRUSH, HDC, HFONT, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetCursorPos, GetMessageW, IsDialogMessageW, IsWindow, MB_ICONERROR,
     MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW, PostQuitMessage,
     SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowPos, SetWindowTextW, TranslateMessage,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETFONT, WM_SETFONT,
 };
 use windows::core::PCWSTR;
 
@@ -460,6 +460,38 @@ pub fn message_box(owner: HWND, text: &str, is_error: bool) {
     }
 }
 
+/// Selects the font of `control` into `hdc` for the lifetime of the guard.
+///
+/// Owner-drawn items draw with the DC's default font unless the control's
+/// own font is selected, which shows up as text that is too small at
+/// non-96 DPI.
+pub struct ControlFont(Option<(HDC, HGDIOBJ)>);
+
+impl ControlFont {
+    pub fn select(control: HWND, hdc: HDC) -> Self {
+        let font =
+            unsafe { SendMessageW(control, WM_GETFONT, WPARAM(0), LPARAM(0)) }.0 as *mut c_void;
+        if font.is_null() {
+            return Self(None);
+        }
+        let previous = unsafe { SelectObject(hdc, HGDIOBJ(font)) };
+        if previous.is_invalid() {
+            return Self(None);
+        }
+        Self(Some((hdc, previous)))
+    }
+}
+
+impl Drop for ControlFont {
+    fn drop(&mut self) {
+        if let Some((hdc, previous)) = self.0 {
+            unsafe {
+                let _ = SelectObject(hdc, previous);
+            }
+        }
+    }
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -476,7 +508,15 @@ pub fn fill_solid(hdc: HDC, rect: &RECT, color: u32) {
 }
 
 /// Owner-drawn push button used in both dialogs.
-pub fn draw_push_button(hdc: HDC, rect: &RECT, text: &str, item_state: u32, palette: &Palette) {
+pub fn draw_push_button(
+    hdc: HDC,
+    control: HWND,
+    rect: &RECT,
+    text: &str,
+    item_state: u32,
+    palette: &Palette,
+) {
+    let _font = ControlFont::select(control, hdc);
     let focused = item_state & ODS_FOCUS.0 != 0;
     let selected = item_state & ODS_SELECTED.0 != 0;
     let disabled = item_state & ODS_DISABLED.0 != 0;

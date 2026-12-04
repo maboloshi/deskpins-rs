@@ -781,6 +781,7 @@ impl OptionsState {
 
     fn draw_tab_item(&self, item: &DRAWITEMSTRUCT) {
         let palette = self.brushes.palette;
+        let _font = dialog::ControlFont::select(item.hwndItem, item.hDC);
         let index = item.itemID as i32;
         if !(0..3).contains(&index) {
             dialog::fill_solid(item.hDC, &item.rcItem, palette.window_bg);
@@ -998,6 +999,7 @@ unsafe extern "system" fn options_proc(
                     let text = dialog::window_text(item.hwndItem);
                     dialog::draw_push_button(
                         item.hDC,
+                        item.hwndItem,
                         &item.rcItem,
                         &text,
                         item.itemState.0,
@@ -1349,6 +1351,7 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     };
     let mut paint = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut paint);
+    let _font = dialog::ControlFont::select(hwnd, hdc);
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
     FillRect(hdc, &rect, state.brushes.control());

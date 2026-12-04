@@ -395,6 +395,7 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
                 let text = dialog::window_text(item.hwndItem);
                 dialog::draw_push_button(
                     item.hDC,
+                    item.hwndItem,
                     &item.rcItem,
                     &text,
                     item.itemState.0,
