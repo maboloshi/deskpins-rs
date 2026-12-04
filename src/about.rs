@@ -210,6 +210,11 @@ impl AboutState {
         }
         unsafe {
             let _ = InvalidateRect(self.dlg, None, true);
+            // Owner-drawn and themed children only repaint when asked: a
+            // WM_SETTINGCHANGE switch would otherwise leave them stale.
+            for control in self.all_controls() {
+                let _ = InvalidateRect(control, None, true);
+            }
         }
     }
 
@@ -231,14 +236,16 @@ impl AboutState {
                 LR_DEFAULTCOLOR,
             )
         };
-        let icon = loaded.map(|handle| HICON(handle.0)).unwrap_or_default();
-        if !self.icon.is_invalid() {
-            unsafe {
-                let _ = DestroyIcon(self.icon);
+        // Only replace a working icon: on failure the static control would be
+        // left holding a handle that has already been destroyed.
+        if let Ok(handle) = loaded {
+            let icon = HICON(handle.0);
+            let previous = std::mem::replace(&mut self.icon, icon);
+            if !previous.is_invalid() {
+                unsafe {
+                    let _ = DestroyIcon(previous);
+                }
             }
-        }
-        self.icon = icon;
-        if !self.icon.is_invalid() {
             unsafe {
                 let _ = SendMessageW(
                     self.controls.icon,
@@ -268,7 +275,7 @@ impl AboutState {
 
     fn open_link(&self) {
         let url = dialog::wide(&self.link);
-        unsafe {
+        let result = unsafe {
             ShellExecuteW(
                 self.dlg,
                 wstr!("open"),
@@ -276,7 +283,11 @@ impl AboutState {
                 PCWSTR::null(),
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
-            );
+            )
+        };
+        // ShellExecuteW reports failure with a value of 32 or less.
+        if result.0 as isize <= 32 {
+            dialog::message_box(self.dlg, &lang::get("err_open_link"), true);
         }
     }
 }

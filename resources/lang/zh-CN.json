@@ -10,6 +10,7 @@
   "tray_no_pins": "（暂无已钉窗口）",
   "err_already_running": "DeskPins 已在运行。",
   "err_single_instance": "无法创建单实例锁。",
+  "err_open_link": "无法打开链接。",
   "err_wnd_class": "无法注册窗口类。",
   "err_tray_icon": "无法添加通知区域图标。",
   "err_hotkey": "无法注册热键。",

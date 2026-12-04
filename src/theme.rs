@@ -5,7 +5,9 @@
 //! controls are switched to the `DarkMode_Explorer` theme.
 
 use windows::Win32::Foundation::{COLORREF, HWND};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
@@ -122,12 +124,22 @@ impl Drop for Brushes {
 pub fn apply_window_theme(hwnd: HWND, dark: bool) {
     let value: i32 = i32::from(dark);
     unsafe {
-        let _ = DwmSetWindowAttribute(
+        let applied = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&raw const value).cast(),
             std::mem::size_of::<i32>() as u32,
         );
+        if applied.is_err() {
+            // Windows 10 1809–1909 knows the attribute as 19; the newer
+            // constant is rejected there, and the title bar would stay light.
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE(19),
+                (&raw const value).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
     }
     apply_control_theme(hwnd, dark);
 }
