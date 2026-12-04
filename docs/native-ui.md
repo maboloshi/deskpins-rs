@@ -45,13 +45,16 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   region already set, so its first paint is shaped and placed; the pin shape
   for a given scale is built once and copied per pin.
 
-  A new pin is put on screen without a foreground call.  The original
-  DeskPins raises the clicked window with `SetForegroundWindow` after showing
-  the pin, and that works there because its pin-mode layer activates on the
-  click; the no-activation overlay here never earns the process that right, so
-  the call is always denied — and only after blocking the engine for about a
-  second, with the pin's first paint queued behind it.  The pin is therefore
-  shown immediately and the target window keeps the z-order it had.
+  Pinning a window by clicking it also brings that window to the foreground,
+  as the original DeskPins does.  The raise is `SetForegroundWindow` on a
+  throwaway thread: the call is a request Windows completes out of band, so
+  the calling thread can sit in it, and the pin's first `WM_PAINT` would be
+  queued behind it.  It is issued once the pin exists (and is owned by the
+  target) and before the `HWND_TOPMOST` raise — activating the window first
+  also makes that first raise cheap (measured at ~190 ms on a non-activated
+  window against ~45 ms on the same window once active, on a 150 % display).
+  A pin created by Auto-Pin never takes the foreground: that window appeared
+  on its own.
 
 - **Auto-Pin** (`src/autopin.rs`) watches `EVENT_OBJECT_CREATE` on the whole
   desktop and pins windows that match a rule after a short delay.  The hook
@@ -134,10 +137,6 @@ was checked on a 150 % display.
   is still to come.
 - There is no main window or taskbar button by design: DeskPins lives in
   the notification area.
-- Pinning a window does not bring it to the foreground.  The original
-  DeskPins does that, but only because its pin-mode layer takes the click's
-  activation; this build keeps the layer non-activating to avoid loading the
-  text-input stack, so Windows denies the foreground hand-off.
 
 ## Developer hooks
 

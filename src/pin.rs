@@ -344,12 +344,17 @@ pub fn class_name() -> Vec<u16> {
 /// Returns `None` when the pin could not be put on screen, and leaves no
 /// window behind.  Without the tracking timer a pin would never follow its
 /// target or notice it closing.
+///
+/// `bring_to_front` hands the foreground to `target` as well; the manual click
+/// path wants that (the original DeskPins does it, and the user just clicked
+/// the window), Auto-Pin must not.
 pub fn create_pin(
     instance: windows::Win32::Foundation::HINSTANCE,
     callback: HWND,
     pin_color: u32,
     target: HWND,
     poll_rate_ms: u32,
+    bring_to_front: bool,
 ) -> Option<HWND> {
     let gfx = PIN_GFX.get()?;
     let scale = scale_for_dpi(dpi_of(target));
@@ -408,6 +413,9 @@ pub fn create_pin(
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(-8), target.0 as isize);
         apply_region(hwnd, scale);
     }
+    if bring_to_front {
+        hand_foreground_over(target);
+    }
 
     if !already_topmost {
         unsafe {
@@ -427,13 +435,6 @@ pub fn create_pin(
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 
-    // No `SetForegroundWindow` here, although the original DeskPins calls one
-    // at this point: it works there because its pin-mode layer window
-    // activates on the click, which earns the process the right to pass the
-    // foreground on.  Our layer never activates (`WS_EX_NOACTIVATE`, see
-    // `overlay.rs`), so the call is always denied - and not before blocking
-    // this thread for 0.9-1.9 s, with the pin's first `WM_PAINT` queued
-    // behind it.  That queueing is the delay the pin used to show.
     if unsafe { SetTimer(hwnd, 1, poll_rate_ms, None) } == 0 {
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -441,6 +442,32 @@ pub fn create_pin(
         return None;
     }
     Some(hwnd)
+}
+
+/// Hands `target` the foreground after a manual pin click.
+///
+/// The original DeskPins calls `SetForegroundWindow` on its engine thread
+/// right after showing the pin.  Here that call runs on a throwaway thread,
+/// because Windows completes the switch out of band and the calling thread can
+/// sit in the call for a while; the pin's first `WM_PAINT` is queued behind
+/// it, and that wait is what used to make a fresh pin appear late.
+///
+/// The call happens once the pin exists and is owned by `target`, but before
+/// the `HWND_TOPMOST` raise.  Activating the window first also makes that
+/// raise cheap: the first `SetWindowPos(HWND_TOPMOST)` on a window was
+/// measured at ~190 ms on a 150 % display, the same call on an already
+/// activated window at ~45 ms, so the pin paints sooner as well.
+///
+/// A pin created for Auto-Pin must not do this: the window appeared on its
+/// own, and stealing the foreground from whatever the user is typing into
+/// would be hostile.
+fn hand_foreground_over(target: HWND) {
+    let raw = target.0 as isize;
+    std::thread::spawn(move || unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        let target = HWND(raw as *mut _);
+        let _ = SetForegroundWindow(target);
+    });
 }
 
 /// Destroys every pin window.

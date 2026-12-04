@@ -254,7 +254,10 @@ unsafe extern "system" fn engine_proc(
             // the message boxes: a window that is already pinned, the
             // desktop or the taskbar is skipped silently.
             if pin_block_reason(target).is_none() {
-                pin_window(ctx, target);
+                // Auto-Pin never takes the foreground: the window appeared on
+                // its own, and stealing focus from what the user is typing
+                // into would be hostile.
+                pin_window(ctx, target, false);
             }
             LRESULT(0)
         }
@@ -441,7 +444,9 @@ unsafe fn handle_pin_request(ctx: &mut Ctx, x: i32, y: i32) {
         return;
     }
 
-    pin_window(ctx, target);
+    // The user clicked this window to pin it, so it should also come to the
+    // front, as it does in the original DeskPins.
+    pin_window(ctx, target, true);
 }
 
 /// Why `target` must not be pinned, if it must not be.  The click path turns
@@ -462,7 +467,7 @@ unsafe fn pin_block_reason(target: HWND) -> Option<&'static str> {
     None
 }
 
-unsafe fn pin_window(ctx: &mut Ctx, target: HWND) {
+unsafe fn pin_window(ctx: &mut Ctx, target: HWND, bring_to_front: bool) {
     let inst = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap_or_default().0);
     if pin::create_pin(
         inst,
@@ -470,6 +475,7 @@ unsafe fn pin_window(ctx: &mut Ctx, target: HWND) {
         ctx.config.pin_color,
         target,
         ctx.config.track_rate,
+        bring_to_front,
     )
     .is_none()
     {
@@ -484,7 +490,7 @@ unsafe fn toggle_pin(ctx: &mut Ctx, target: HWND) {
         remove_pin_for(target);
         emit_pins(ctx);
     } else {
-        pin_window(ctx, target);
+        pin_window(ctx, target, false);
     }
 }
 
