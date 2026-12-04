@@ -10,6 +10,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, LoadIconW, MSG,
@@ -83,6 +84,9 @@ struct App {
     modal: bool,
     last_left_click: Option<Instant>,
     last_menu_open: Option<Instant>,
+    /// A double-click was seen but the left button is still down; pin mode
+    /// starts once it is released.
+    pending_pin: bool,
 }
 
 pub fn run() -> Result<()> {
@@ -166,6 +170,7 @@ pub fn run() -> Result<()> {
         modal: false,
         last_left_click: None,
         last_menu_open: None,
+        pending_pin: false,
     });
     let app_ptr = Box::into_raw(app);
     unsafe {
@@ -339,8 +344,26 @@ impl App {
     fn tray_double_click(&mut self) {
         self.last_left_click = Some(Instant::now());
         if self.cfg.double_click_tray {
-            self.new_pin();
+            // The shell reports the double click on the *second button
+            // down*, while pin mode arms its overlay with an injected
+            // click.  Starting it now would lose that click (the button is
+            // already down) and leave an unarmed overlay that blocks every
+            // later attempt, so wait for the release first.
+            self.pending_pin = true;
         }
+    }
+
+    /// Starts the pin mode a double-click asked for once the button is up.
+    fn poll_pending_pin(&mut self) {
+        if !self.pending_pin {
+            return;
+        }
+        let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 };
+        if down {
+            return;
+        }
+        self.pending_pin = false;
+        self.new_pin();
     }
 
     /// The shell reports one right click as both `WM_RBUTTONUP` and
@@ -400,6 +423,7 @@ unsafe extern "system" fn main_proc(
                 && MODAL_DEPTH.load(Ordering::Relaxed) == 0
             {
                 (*app_ptr).poll_engine();
+                (*app_ptr).poll_pending_pin();
             }
             LRESULT(0)
         }

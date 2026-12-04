@@ -16,6 +16,11 @@ the pin engine on its own worker thread.  No GUI framework is involved.
     `wParam`.  The context menu is built from the current pin list, has a
     "Pinned windows" submenu and a default item, and is dismissed correctly
     by restoring the foreground window around `TrackPopupMenu`.
+  - The tray gesture that enters pin mode is configurable.  A single click
+    enters it immediately; with "double-click the tray icon" enabled, the
+    double-click is reported on the second button *down*, so the app defers
+    the request until the button is released — starting pin mode while the
+    button is still down loses the overlay's arming click.
   - `TaskbarCreated` re-adds the icon after Explorer restarts, and
     `WM_ENDSESSION` saves the configuration on log-off.
   - A named mutex (`EFDeskPinsRunning`) enforces a single instance.
@@ -29,7 +34,9 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   text-input stack, including every installed IME, into the process.  A right
   click cancels it, and so do `Esc` (polled from a timer, because the overlay
   never takes focus) and losing the mouse capture — without those the overlay
-  would survive with no way to click it again.
+  would survive with no way to click it again.  The overlay also gives up if
+  the arming click never arrives within 1.5 s, so one lost click cannot block
+  every later attempt.
 
   Each pin repositions itself on a `WM_TIMER` at the configured tracking rate,
   but only when the caption position actually changed; a pin that sits still

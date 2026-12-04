@@ -38,6 +38,11 @@ const OVERLAY_Y: i32 = 100;
 /// The overlay never takes focus, so `Esc` has to be polled.
 const ESC_POLL_TIMER: usize = 1;
 const ESC_POLL_INTERVAL_MS: u32 = 100;
+/// How many poll ticks the arming click may be missing before the overlay
+/// gives up.  The click is delivered within a frame or two, so reaching this
+/// means the click was never delivered (for example because the physical
+/// button was still down when it was injected).
+const ARM_TIMEOUT_TICKS: u32 = 15;
 
 /// Window extra-byte offset of the "already closing" flag.  `nIndex` is a
 /// byte offset, so this sits right after the `OverlayData` pointer.  It is
@@ -83,6 +88,8 @@ struct OverlayData {
     /// false → next click is the synthetic "init" click that calls SetCapture.
     /// true  → next click selects the target window.
     got_init_down: bool,
+    /// Poll ticks elapsed without the arming click.
+    unarmed_ticks: u32,
     /// Custom placepin cursor for WM_MOUSEMOVE during capture.
     place_cursor: HCURSOR,
 }
@@ -123,6 +130,7 @@ pub fn enter_pin_mode(
     let data = Box::new(OverlayData {
         callback_wnd: callback,
         got_init_down: false,
+        unarmed_ticks: 0,
         place_cursor,
     });
     let ptr = Box::into_raw(data);
@@ -156,7 +164,6 @@ pub fn enter_pin_mode(
         mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
         let _ = SetCursorPos(saved_pos.x, saved_pos.y);
     }
-
     Some(hwnd)
 }
 
@@ -189,14 +196,32 @@ unsafe extern "system" fn overlay_window_proc(
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
 
-    // Cancellation paths never touch `OverlayData`: `DestroyWindow` frees it,
-    // and `WM_CAPTURECHANGED` is also delivered from inside our own
-    // `ReleaseCapture` call while the data is still borrowed.
+    // `WM_CAPTURECHANGED` must not touch `OverlayData`: `DestroyWindow`
+    // frees it, and the message is also delivered from inside our own
+    // `ReleaseCapture` call while the data is still borrowed.  `WM_TIMER`
+    // only reads the arming state, which is still alive at that point.
     if msg == WM_CAPTURECHANGED || msg == WM_TIMER {
-        if !is_closing(hwnd) && (msg == WM_CAPTURECHANGED || escape_pressed()) {
-            mark_closing(hwnd);
-            let _ = ReleaseCapture();
-            let _ = DestroyWindow(hwnd);
+        if !is_closing(hwnd) {
+            let cancel = if msg == WM_CAPTURECHANGED {
+                // Never touch `OverlayData` here: losing the capture can
+                // re-enter this procedure, and the data may already be freed.
+                true
+            } else if escape_pressed() {
+                true
+            } else {
+                let data = &mut *data_ptr;
+                if data.got_init_down {
+                    false
+                } else {
+                    data.unarmed_ticks += 1;
+                    data.unarmed_ticks > ARM_TIMEOUT_TICKS
+                }
+            };
+            if cancel {
+                mark_closing(hwnd);
+                let _ = ReleaseCapture();
+                let _ = DestroyWindow(hwnd);
+            }
         }
         return LRESULT(0);
     }
