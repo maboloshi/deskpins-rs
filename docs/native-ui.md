@@ -23,6 +23,11 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   owns hotkeys, pin windows, the click overlay and the Auto-Pin hook.  The UI
   sends `Command` values and polls `Event` values through channels.
 
+  Entering pin mode shows a 1×1 topmost overlay that captures the mouse.
+  A right click cancels it, and so do `Esc` (polled from a timer, because the
+  overlay never takes focus) and losing the mouse capture — without those the
+  overlay would survive with no way to click it again.
+
 ## Dialogs
 
 `src/dialog.rs` contains a small toolkit that builds a `DLGTEMPLATE` in
