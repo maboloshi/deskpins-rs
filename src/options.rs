@@ -10,8 +10,8 @@ use windows::Win32::Graphics::Gdi::{
     SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
-    RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
+    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Controls::{
@@ -541,7 +541,7 @@ impl OptionsState {
                 LPARAM(self.cfg.track_rate as isize),
             );
             check(self.controls.double_click, self.cfg.double_click_tray);
-            check(self.controls.startup, self.cfg.run_on_startup);
+            check(self.controls.startup, is_startup());
             check(self.controls.hotkeys_enable, self.cfg.hotkeys_enabled);
         }
         set_hotkey(self.controls.hk_enter, &self.cfg.hotkey_enter_pin);
@@ -848,10 +848,7 @@ impl OptionsState {
         cfg.track_rate = rate;
         cfg.double_click_tray = checked(self.controls.double_click);
         let startup = checked(self.controls.startup);
-        if startup != cfg.run_on_startup {
-            set_startup(startup);
-            cfg.run_on_startup = startup;
-        }
+        cfg.run_on_startup = startup;
         cfg.hotkeys_enabled = checked(self.controls.hotkeys_enable);
         cfg.hotkey_enter_pin = enter;
         cfg.hotkey_toggle_pin = toggle;
@@ -860,7 +857,18 @@ impl OptionsState {
         };
         cfg.language = language_code(if selected < 0 { 0 } else { selected });
 
+        // The Run key is the source of truth: only touch it when the checkbox
+        // actually changed, and stop when it cannot be written instead of
+        // saving a flag that is not in the registry.
+        let startup_changed = startup != is_startup();
+        if startup_changed && !set_startup(startup) {
+            dialog::message_box(self.dlg, &lang::get("err_startup"), true);
+            return;
+        }
         if cfg.save().is_err() {
+            if startup_changed {
+                let _ = set_startup(!startup);
+            }
             dialog::message_box(self.dlg, &lang::get("err_save_config"), true);
             return;
         }
@@ -1189,7 +1197,45 @@ fn rgb_to_bgr(rgb: u32) -> u32 {
     ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
 }
 
-fn set_startup(enable: bool) {
+/// Whether DeskPins is registered to start with Windows.
+///
+/// The Run key is the only authority here: the stored configuration can be
+/// out of date when the entry was removed or added by other means.
+fn is_startup() -> bool {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let key = dialog::wide(RUN_KEY);
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR::from_raw(key.as_ptr()),
+            0,
+            KEY_QUERY_VALUE,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let name = dialog::wide("DeskPins");
+        let mut size = 0u32;
+        let present = RegQueryValueExW(
+            hkey,
+            PCWSTR::from_raw(name.as_ptr()),
+            None,
+            None,
+            None,
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        present
+    }
+}
+
+/// Add or remove the Run entry.  Returns `false` when the registry could not
+/// be written, so the caller can tell the user instead of silently claiming
+/// the setting took effect.
+fn set_startup(enable: bool) -> bool {
     unsafe {
         let mut hkey = HKEY::default();
         let key = dialog::wide(RUN_KEY);
@@ -1202,29 +1248,39 @@ fn set_startup(enable: bool) {
         )
         .is_err()
         {
-            return;
+            return false;
         }
+        let ok;
         let name = dialog::wide("DeskPins");
         if enable {
             if let Ok(exe) = std::env::current_exe() {
                 let quoted = format!("\"{}\"", exe.display());
-                let utf16: Vec<u16> = quoted.encode_utf16().collect();
+                let mut utf16: Vec<u16> = quoted.encode_utf16().collect();
+                // REG_SZ includes the terminating null.
+                utf16.push(0);
                 let bytes = std::slice::from_raw_parts(
                     utf16.as_ptr() as *const u8,
                     utf16.len() * std::mem::size_of::<u16>(),
                 );
-                let _ = RegSetValueExW(
+                ok = RegSetValueExW(
                     hkey,
                     PCWSTR::from_raw(name.as_ptr()),
                     0,
                     REG_SZ,
                     Some(bytes),
-                );
+                )
+                .is_ok();
+            } else {
+                ok = false;
             }
         } else {
-            let _ = RegDeleteValueW(hkey, PCWSTR::from_raw(name.as_ptr()));
+            // Deleting a missing value returns ERROR_FILE_NOT_FOUND, which is
+            // already the desired state.
+            let result = RegDeleteValueW(hkey, PCWSTR::from_raw(name.as_ptr()));
+            ok = result.is_ok() || result == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
         }
         let _ = RegCloseKey(hkey);
+        ok
     }
 }
 

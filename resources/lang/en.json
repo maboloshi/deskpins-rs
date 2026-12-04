@@ -66,5 +66,6 @@
   "err_hotkey_duplicate": "The two hotkeys must be different.",
   "err_hotkey_reverted": "That hotkey is already used by another program. The previous hotkeys are still in effect.",
   "err_save_config": "Could not save the configuration.",
+  "err_startup": "Could not change the Windows startup entry.",
   "err_track_rate": "The tracking rate must be between 5 and 1000 milliseconds."
 }

@@ -66,5 +66,6 @@
   "err_hotkey_duplicate": "两个热键不能相同。",
   "err_hotkey_reverted": "该热键已被其他程序占用，仍使用原来的热键。",
   "err_save_config": "无法保存配置。",
+  "err_startup": "无法修改 Windows 开机启动项。",
   "err_track_rate": "跟踪频率必须在 5 到 1000 毫秒之间。"
 }
