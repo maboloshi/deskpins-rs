@@ -184,3 +184,41 @@ fn dirs_profile() -> PathBuf {
         PathBuf::from(".")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitise_clamps_values_outside_the_ui_range() {
+        let mut cfg = Config {
+            track_rate: 0,
+            autopin_delay: 0,
+            ..Config::default()
+        };
+        cfg.sanitise();
+        assert_eq!(cfg.track_rate, 5);
+        assert_eq!(cfg.autopin_delay, 10);
+
+        let mut cfg = Config {
+            track_rate: 100_000,
+            autopin_delay: 5,
+            ..Config::default()
+        };
+        cfg.sanitise();
+        assert_eq!(cfg.track_rate, 1000);
+        assert_eq!(cfg.autopin_delay, 10);
+    }
+
+    #[test]
+    fn sanitise_keeps_valid_values() {
+        let mut cfg = Config {
+            track_rate: 20,
+            autopin_delay: 200,
+            ..Config::default()
+        };
+        cfg.sanitise();
+        assert_eq!(cfg.track_rate, 20);
+        assert_eq!(cfg.autopin_delay, 200);
+    }
+}
