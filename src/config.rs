@@ -1,7 +1,7 @@
 //! Application configuration — persisted as JSON in %APPDATA%/DeskPins/config.json.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 
@@ -99,6 +99,13 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Keep values inside the range the UI allows.  The file is plain text,
+    /// and a zero tracking rate or delay would spin the engine thread.
+    fn sanitise(&mut self) {
+        self.track_rate = self.track_rate.clamp(5, 1000);
+        self.autopin_delay = self.autopin_delay.max(10);
+    }
+
     /// Directory where config is stored.
     fn config_dir() -> PathBuf {
         let mut dir = dirs_appdata();
@@ -114,24 +121,44 @@ impl Config {
     }
 
     /// Load config from disk, returning defaults if the file doesn't exist.
+    ///
+    /// A damaged file is moved aside as `config.json.bak` instead of making
+    /// the application fail to start with no way back.
     pub fn load() -> Result<Self> {
         let path = Self::config_path();
         if path.exists() {
-            let s = std::fs::read_to_string(&path)?;
-            Ok(serde_json::from_str(&s)?)
-        } else {
-            let cfg = Config::default();
-            cfg.save()?;
-            Ok(cfg)
+            if let Ok(s) = std::fs::read_to_string(&path)
+                && let Ok(mut cfg) = serde_json::from_str::<Self>(&s)
+            {
+                cfg.sanitise();
+                return Ok(cfg);
+            }
+            Self::quarantine(&path);
         }
+
+        let mut cfg = Config::default();
+        cfg.sanitise();
+        cfg.save()?;
+        Ok(cfg)
+    }
+
+    /// Move an unreadable file aside so the next save can succeed.
+    fn quarantine(path: &Path) {
+        let _ = std::fs::rename(path, path.with_extension("json.bak"));
     }
 
     /// Persist config to disk.
+    ///
+    /// The file is written to a temporary name and renamed into place, so an
+    /// interrupted write cannot leave a half-written configuration behind.
     pub fn save(&self) -> Result<()> {
         let dir = Self::config_dir();
         std::fs::create_dir_all(&dir)?;
         let s = serde_json::to_string_pretty(self)?;
-        std::fs::write(Self::config_path(), s)?;
+        let path = Self::config_path();
+        let temporary = path.with_extension("json.tmp");
+        std::fs::write(&temporary, s)?;
+        std::fs::rename(&temporary, &path)?;
         Ok(())
     }
 }
