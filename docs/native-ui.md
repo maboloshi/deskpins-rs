@@ -25,6 +25,9 @@ the pin engine on its own worker thread.  No GUI framework is involved.
 memory and populates it with native controls at runtime.  The dialogs are
 real Win32 dialog windows (`#32770`), and the modal loop calls
 `IsDialogMessage`, so Tab/Shift+Tab, Enter, Esc and mnemonic keys work.
+Interactive controls carry `&` accelerators.  Chinese strings use the
+customary `(&X)` suffix (for example `确定(&O)`), so the mnemonics stay
+reachable from a Latin keyboard.
 
 `Options` (`src/options.rs`) is a tabbed dialog with three pages:
 

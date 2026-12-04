@@ -428,8 +428,9 @@ pub fn close(hwnd: HWND) {
 
 // --- Text / message helpers ---
 
-/// Insert an `&` before `preferred` (case-insensitive), else before the
-/// first character, so every interactive label has a working mnemonic.
+/// Insert an `&` before `preferred` (case-insensitive).  If the text has no
+/// Latin letter to use (the usual case for Chinese), append the customary
+/// `(&X)` accelerator so the mnemonic stays reachable from a Latin keyboard.
 pub fn with_mnemonic(text: &str, preferred: char) -> String {
     for (byte_idx, ch) in text.char_indices() {
         if ch.eq_ignore_ascii_case(&preferred) {
@@ -438,7 +439,7 @@ pub fn with_mnemonic(text: &str, preferred: char) -> String {
             return out;
         }
     }
-    format!("&{text}")
+    format!("{text}(&{})", preferred.to_ascii_uppercase())
 }
 
 pub fn message_box(owner: HWND, text: &str, is_error: bool) {
@@ -560,6 +561,10 @@ mod tests {
     fn mnemonic_is_added_to_interactive_labels() {
         assert_eq!(with_mnemonic("Run on startup", 'R'), "&Run on startup");
         assert_eq!(with_mnemonic("Change…", 'C'), "&Change…");
-        assert_eq!(with_mnemonic("确定", 'O'), "&确定");
+        assert_eq!(with_mnemonic("确定", 'O'), "确定(&O)");
+        assert_eq!(
+            with_mnemonic("双击托盘图标进入钉窗模式", 'D'),
+            "双击托盘图标进入钉窗模式(&D)"
+        );
     }
 }

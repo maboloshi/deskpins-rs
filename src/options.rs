@@ -571,18 +571,11 @@ impl OptionsState {
     fn apply_texts(&self) {
         dialog::set_text(self.dlg, &lang::get("options_title"));
 
-        dialog::set_text(
-            self.controls.color_label,
-            &dialog::with_mnemonic(&lang::get("opt_pin_color"), 'P'),
-        );
-        dialog::set_text(
-            self.controls.change_color,
-            &dialog::with_mnemonic(&lang::get("opt_change"), 'C'),
-        );
-        dialog::set_text(
-            self.controls.track_label,
-            &dialog::with_mnemonic(&lang::get("opt_track_rate"), 'T'),
-        );
+        dialog::set_text(self.controls.color_label, &lang::get("opt_pin_color"));
+        // The colour button stays accelerator-free; its label and the Tab
+        // order reach it without clashing with the Cancel accelerator.
+        dialog::set_text(self.controls.change_color, &lang::get("opt_change"));
+        dialog::set_text(self.controls.track_label, &lang::get("opt_track_rate"));
         dialog::set_text(self.controls.track_ms, &lang::get("opt_ms"));
         dialog::set_text(self.controls.group_tray, &lang::get("section_tray"));
         dialog::set_text(
@@ -602,18 +595,15 @@ impl OptionsState {
         dialog::set_text(self.controls.group_hotkeys, &lang::get("section_hotkeys"));
         dialog::set_text(
             self.controls.hk_enter_label,
-            &dialog::with_mnemonic(&lang::get("opt_hotkey_new_pin"), 'N'),
+            &lang::get("opt_hotkey_new_pin"),
         );
         dialog::set_text(
             self.controls.hk_toggle_label,
-            &dialog::with_mnemonic(&lang::get("opt_hotkey_toggle"), 'G'),
+            &lang::get("opt_hotkey_toggle"),
         );
         dialog::set_text(self.controls.hk_hint, &lang::get("opt_hotkey_hint"));
 
-        dialog::set_text(
-            self.controls.lang_label,
-            &dialog::with_mnemonic(&lang::get("opt_ui_language"), 'L'),
-        );
+        dialog::set_text(self.controls.lang_label, &lang::get("opt_ui_language"));
         dialog::set_text(self.controls.lang_note, &lang::get("opt_lang_note"));
 
         dialog::set_text(
