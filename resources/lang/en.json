@@ -64,7 +64,7 @@
   "about_version": "Version {}",
   "about_pins_used": "Pins used",
   "about_links": "https://efotinis.neocities.org/deskpins/index.html",
-  "err_hotkey_format": "Invalid hotkey. Use a format such as Ctrl+F11.",
+  "err_hotkey_format": "A hotkey needs at least one of Ctrl, Alt or Shift.",
   "err_hotkey_duplicate": "The two hotkeys must be different.",
   "err_hotkey_reverted": "That hotkey is already used by another program. The previous hotkeys are still in effect.",
   "err_save_config": "Could not save the configuration.",

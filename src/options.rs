@@ -15,10 +15,10 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Controls::{
-    BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, HKM_GETHOTKEY, HKM_SETHOTKEY, HOTKEY_CLASS,
-    HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_SELECTED, TCIF_TEXT, TCITEMW,
-    TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMSIZE, TCM_SETITEMW,
-    TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
+    BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, HKCOMB_NONE, HKM_GETHOTKEY, HKM_SETHOTKEY,
+    HKM_SETRULES, HOTKEY_CLASS, HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_SELECTED,
+    TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL,
+    TCM_SETITEMSIZE, TCM_SETITEMW, TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -461,6 +461,19 @@ impl OptionsState {
 
         self.controls = c;
         unsafe {
+            // A hotkey needs at least one modifier.  With HKCOMB_NONE listed
+            // as invalid the control substitutes the default modifier
+            // (Ctrl) for a bare key, so the field shows "Ctrl + A" instead of
+            // accepting a combination `commit` has to reject afterwards.  The
+            // mask is the HKCOMB_* family, not HOTKEYF_*.
+            for control in [self.controls.hk_enter, self.controls.hk_toggle] {
+                SendMessageW(
+                    control,
+                    HKM_SETRULES,
+                    WPARAM(HKCOMB_NONE as usize),
+                    LPARAM(HOTKEYF_CONTROL as isize),
+                );
+            }
             install_hotkey_paint(self.controls.hk_enter);
             install_hotkey_paint(self.controls.hk_toggle);
             install_combo_paint(self.controls.lang_combo);
@@ -1411,6 +1424,12 @@ unsafe fn paint_hotkey(hwnd: HWND) {
 
 fn hotkey_text(hwnd: HWND) -> String {
     let raw = unsafe { SendMessageW(hwnd, HKM_GETHOTKEY, WPARAM(0), LPARAM(0)) }.0 as u32;
+    hotkey_label(raw)
+}
+
+/// Formats a packed `HKM_GETHOTKEY` value: modifiers in the order the control
+/// uses (Ctrl, Alt, Shift), then the key name.
+fn hotkey_label(raw: u32) -> String {
     let vk = raw & 0xFF;
     let flags = (raw >> 8) & 0xFF;
     if vk == 0 {
@@ -1432,15 +1451,41 @@ fn hotkey_text(hwnd: HWND) -> String {
 
 fn key_name(vk: u32) -> String {
     match vk {
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        0x20 => "Space".to_string(),
+        0x08 => "Backspace".to_string(),
         0x09 => "Tab".to_string(),
         0x0D => "Enter".to_string(),
         0x1B => "Esc".to_string(),
+        0x20 => "Space".to_string(),
+        0x21 => "PgUp".to_string(),
+        0x22 => "PgDn".to_string(),
+        0x23 => "End".to_string(),
+        0x24 => "Home".to_string(),
         0x25 => "Left".to_string(),
         0x26 => "Up".to_string(),
         0x27 => "Right".to_string(),
         0x28 => "Down".to_string(),
+        0x2D => "Insert".to_string(),
+        0x2E => "Delete".to_string(),
+        0x60..=0x69 => format!("Num {}", vk - 0x60),
+        0x6A => "Num *".to_string(),
+        0x6B => "Num +".to_string(),
+        0x6D => "Num -".to_string(),
+        0x6E => "Num .".to_string(),
+        0x6F => "Num /".to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x90 => "Num Lock".to_string(),
+        0x91 => "Scroll Lock".to_string(),
+        0xBA => ";".to_string(),
+        0xBB => "=".to_string(),
+        0xBC => ",".to_string(),
+        0xBD => "-".to_string(),
+        0xBE => ".".to_string(),
+        0xBF => "/".to_string(),
+        0xC0 => "`".to_string(),
+        0xDB => "[".to_string(),
+        0xDC => "\\".to_string(),
+        0xDD => "]".to_string(),
+        0xDE => "'".to_string(),
         v if (0x30..=0x39).contains(&v) || (0x41..=0x5A).contains(&v) => {
             char::from_u32(v).map(|c| c.to_string()).unwrap_or_default()
         }
@@ -1620,5 +1665,33 @@ mod tests {
         assert_eq!(key_name(0x41), "A");
         assert_eq!(key_name(0x31), "1");
         assert_eq!(key_name(0x20), "Space");
+        // Navigation and editing keys used to fall through to "VK xx".
+        assert_eq!(key_name(0x08), "Backspace");
+        assert_eq!(key_name(0x21), "PgUp");
+        assert_eq!(key_name(0x22), "PgDn");
+        assert_eq!(key_name(0x23), "End");
+        assert_eq!(key_name(0x24), "Home");
+        assert_eq!(key_name(0x2D), "Insert");
+        assert_eq!(key_name(0x2E), "Delete");
+        // Numpad and OEM punctuation.
+        assert_eq!(key_name(0x60), "Num 0");
+        assert_eq!(key_name(0x69), "Num 9");
+        assert_eq!(key_name(0x6F), "Num /");
+        assert_eq!(key_name(0xBA), ";");
+        assert_eq!(key_name(0xDC), "\\");
+        // Unknown keys still produce something readable.
+        assert_eq!(key_name(0xFE), "VK FE");
+    }
+
+    #[test]
+    fn hotkey_labels_put_modifiers_before_the_key() {
+        assert_eq!(hotkey_label(0), "");
+        assert_eq!(hotkey_label(0x7A), "F11");
+        assert_eq!(hotkey_label((HOTKEYF_CONTROL << 8) | 0x7A), "Ctrl + F11");
+        assert_eq!(hotkey_label((HOTKEYF_ALT << 8) | 0x24), "Alt + Home");
+        assert_eq!(
+            hotkey_label(((HOTKEYF_CONTROL | HOTKEYF_ALT | HOTKEYF_SHIFT) << 8) | 0x21),
+            "Ctrl + Alt + Shift + PgUp"
+        );
     }
 }

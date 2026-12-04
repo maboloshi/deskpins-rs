@@ -63,7 +63,12 @@ reachable from a Latin keyboard.
 - **Pins**: pin colour (with the system colour picker), tracking rate,
   tray double-click behaviour and "Run on startup".
 - **Hotkeys**: `msctls_hotkey32` controls, read and written with
-  `HKM_GETHOTKEY` / `HKM_SETHOTKEY` (no text parsing).
+  `HKM_GETHOTKEY` / `HKM_SETHOTKEY` (no text parsing).  `HKM_SETRULES`
+  lists "no modifier" as invalid with `Ctrl` as the substitute, so pressing a
+  bare key records `Ctrl` + that key instead of a combination that could only
+  be rejected when OK is pressed.  The controls are painted by the dialog
+  rather than by comctl32, and the labels cover the navigation and editing
+  keys, the numpad and OEM punctuation (`PgUp`, `Home`, `Insert`, `Num 5`, …).
 - **Language**: Follow Windows / English / 简体中文.
 
 `About` (`src/about.rs`) is also a real dialog with the application icon,
