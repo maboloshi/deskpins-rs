@@ -22,10 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GWL_EXSTYLE, GetWindowLongW,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
     IsIconic, IsWindow, IsWindowVisible, KillTimer, PostMessageW, RegisterClassExW, SM_CXSIZE,
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     SWP_NOZORDER, SetTimer, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CREATE, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -294,7 +294,9 @@ pub fn create_pin(
     let name = class_name();
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            // A pin is a decoration: it must never take the foreground, which
+            // would also pull the text-input stack into the process.
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             PCWSTR::from_raw(name.as_ptr()),
             windows::core::w!("DeskPin"),
             WS_POPUP,
@@ -381,7 +383,7 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
     }
 
     unsafe {
-        let _ = ShowWindow(pin, SW_SHOW);
+        let _ = ShowWindow(pin, SW_SHOWNOACTIVATE);
         let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target);
     }
 
