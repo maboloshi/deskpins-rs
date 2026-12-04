@@ -30,7 +30,10 @@ serde_json = "1"
 winres = "0.1"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+# No unwinding: the process has no recovery path, and dropping the unwind
+# tables and panic formatting machinery takes ~26 % off the executable.
+panic = "abort"

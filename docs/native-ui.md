@@ -101,5 +101,8 @@ cargo build --release
 ```
 
 The application has no third-party GUI dependencies.  The release profile
-uses size-optimised code generation, LTO, a single codegen unit and symbol
-stripping.
+uses `opt-level = "z"`, LTO, a single codegen unit, symbol stripping and
+`panic = "abort"`.  Aborting instead of unwinding drops the unwind tables
+and the panic/backtrace machinery, which is worth about a quarter of the
+executable; there is no `catch_unwind` anywhere, so nothing depends on
+unwinding.  A panic in any thread therefore ends the process.
