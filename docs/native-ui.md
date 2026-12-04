@@ -42,6 +42,14 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   but only when the caption position actually changed; a pin that sits still
   costs a few window queries per tick instead of a `SetWindowPos` round trip.
 
+  A new pin is put on screen without a foreground call.  The original
+  DeskPins raises the clicked window with `SetForegroundWindow` after showing
+  the pin, and that works there because its pin-mode layer activates on the
+  click; the no-activation overlay here never earns the process that right, so
+  the call is always denied — and only after blocking the engine for about a
+  second, with the pin's first paint queued behind it.  The pin is therefore
+  shown immediately and the target window keeps the z-order it had.
+
 - **Auto-Pin** (`src/autopin.rs`) watches `EVENT_OBJECT_CREATE` on the whole
   desktop and pins windows that match a rule after a short delay.  The hook
   deliberately ignores the windows this process creates (pins, the pin-mode
@@ -123,6 +131,10 @@ was checked on a 150 % display.
   is still to come.
 - There is no main window or taskbar button by design: DeskPins lives in
   the notification area.
+- Pinning a window does not bring it to the foreground.  The original
+  DeskPins does that, but only because its pin-mode layer takes the click's
+  activation; this build keeps the layer non-activating to avoid loading the
+  text-input stack, so Windows denies the foreground hand-off.
 
 ## Developer hooks
 

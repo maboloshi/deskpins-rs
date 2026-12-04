@@ -391,9 +391,16 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
 
     unsafe {
         let _ = ShowWindow(pin, SW_SHOWNOACTIVATE);
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target);
     }
 
+    // No `SetForegroundWindow` here, although the original DeskPins calls one
+    // at this point: it works there because its pin-mode layer window
+    // activates on the click, which earns the process the right to pass the
+    // foreground on.  Our layer never activates (`WS_EX_NOACTIVATE`, see
+    // `overlay.rs`), so the call is always denied - and not before blocking
+    // this thread for 0.9-1.9 s, with the pin's first `WM_PAINT` queued
+    // behind it.  That queueing is the delay the pin used to show.
+    //
     // Without the tracking timer the pin would never follow its target nor
     // notice the target closing; the caller destroys the pin on `false`.
     if unsafe { SetTimer(pin, 1, poll_rate_ms, None) } == 0 {
