@@ -14,8 +14,8 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CBM_INIT, CombineRgn, CreateCompatibleDC, CreateDIBitmap, CreateRectRgn,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GetDC, RGN_OR, ReleaseDC, SRCCOPY,
-    SelectObject, SetWindowRgn, StretchBlt,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GDI_REGION_TYPE, GetDC, HRGN, RGN_COPY,
+    RGN_OR, ReleaseDC, SRCCOPY, SelectObject, SetWindowRgn, StretchBlt,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -24,21 +24,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, KillTimer,
     LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_CREATE, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_DESTROY, WM_LBUTTONDOWN,
+    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
     WS_SYSMENU,
 };
 use windows::core::PCWSTR;
 
 use std::os::windows::ffi::OsStrExt;
-use std::sync::OnceLock;
-
-use crate::theme;
+use std::sync::{Mutex, OnceLock};
 
 // --- App messages (must match app.rs) ---
 pub const WM_PIN_STATUS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
-pub const WM_PIN_ASSIGN_WND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
 pub const WM_PIN_RESET_TIMER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 5;
 pub const WM_PIN_GET_PINNED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 6;
 
@@ -211,6 +208,51 @@ unsafe fn build_scaled_region(gfx: &PinGfx, scale: i32) -> windows::Win32::Graph
     region
 }
 
+/// One master window region per pin scale.  `build_scaled_region` walks the
+/// bitmap and issues a GDI call per opaque run, which is far too much work to
+/// repeat for every pin; the scale only changes between displays.
+struct RegionCache(Mutex<Vec<(i32, HRGN)>>);
+
+// GDI handles are only touched on the engine thread.
+unsafe impl Send for RegionCache {}
+unsafe impl Sync for RegionCache {}
+
+static REGIONS: OnceLock<RegionCache> = OnceLock::new();
+
+unsafe fn master_region(scale: i32) -> Option<HRGN> {
+    let gfx = PIN_GFX.get()?;
+    let cache = REGIONS.get_or_init(|| RegionCache(Mutex::new(Vec::new())));
+    let mut regions = cache.0.lock().ok()?;
+    if let Some((_, region)) = regions.iter().find(|(s, _)| *s == scale) {
+        return Some(*region);
+    }
+    let region = build_scaled_region(gfx, scale);
+    regions.push((scale, region));
+    Some(region)
+}
+
+/// Shapes `pin` like the pin bitmap.  `SetWindowRgn` takes ownership of the
+/// handle it is given, so each window receives a copy and the cached master
+/// stays valid for the next pin.
+unsafe fn apply_region(pin: HWND, scale: i32) -> bool {
+    let Some(master) = master_region(scale) else {
+        return false;
+    };
+    let copy = CreateRectRgn(0, 0, 0, 0);
+    if copy.is_invalid() {
+        return false;
+    }
+    if CombineRgn(copy, master, copy, RGN_COPY) == GDI_REGION_TYPE(0) {
+        let _ = DeleteObject(copy);
+        return false;
+    }
+    if SetWindowRgn(pin, copy, false) == 0 {
+        let _ = DeleteObject(copy);
+        return false;
+    }
+    true
+}
+
 /// Build a recoloured HBITMAP for the given pin colour.
 unsafe fn make_coloured_bitmap(pin_color: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
     let gfx = PIN_GFX.get()?;
@@ -291,12 +333,36 @@ pub fn class_name() -> Vec<u16> {
     to_wide("DeskPinsPinWnd")
 }
 
+/// Creates a pin for `target` and shows it, shaped and positioned, in one go.
+///
+/// The window is created at its final size and place on purpose.  A fresh pin
+/// that is resized right after creation pays for the window manager's slow
+/// path once (measured at 24-45 ms on a 150 % display), while the very same
+/// call repeated immediately costs ~3 ms; creating it correctly costs nothing
+/// and also means the first paint is already clipped to the pin shape.
+///
+/// Returns `None` when the pin could not be put on screen, and leaves no
+/// window behind.  Without the tracking timer a pin would never follow its
+/// target or notice it closing.
 pub fn create_pin(
     instance: windows::Win32::Foundation::HINSTANCE,
     callback: HWND,
     pin_color: u32,
+    target: HWND,
+    poll_rate_ms: u32,
 ) -> Option<HWND> {
     let gfx = PIN_GFX.get()?;
+    let scale = scale_for_dpi(dpi_of(target));
+    let width = gfx.src_width * scale;
+    let height = gfx.src_height * scale;
+    let (x, y) = caption_position(target, width);
+
+    // Hidden and minimised targets are followed through a visible child
+    // window instead; that proxy is picked on the first tracking tick.
+    let proxy_mode = !unsafe { IsWindowVisible(target).as_bool() } || is_window_rect_empty(target);
+    let already_topmost =
+        (unsafe { GetWindowLongW(target, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as i32) != 0;
+
     let name = class_name();
     let hwnd = unsafe {
         CreateWindowExW(
@@ -306,10 +372,10 @@ pub fn create_pin(
             PCWSTR::from_raw(name.as_ptr()),
             windows::core::w!("DeskPin"),
             WS_POPUP,
-            100,
-            100,
-            gfx.src_width * PIN_SCALE,
-            gfx.src_height * PIN_SCALE,
+            x,
+            y,
+            width,
+            height,
             None,
             None,
             instance,
@@ -323,52 +389,26 @@ pub fn create_pin(
 
     let data = Box::new(PinData {
         callback_wnd: callback,
-        target_wnd: HWND(std::ptr::null_mut()),
+        target_wnd: target,
         proxy_wnd: HWND(std::ptr::null_mut()),
-        proxy_mode: false,
+        proxy_mode,
         pin_color,
-        scale: PIN_SCALE,
-        set_topmost: false,
+        scale,
+        set_topmost: !already_topmost,
+        // Left for the first tracking tick to confirm: it costs one cheap
+        // `SetWindowPos` on a position that is already right, and it corrects
+        // the pin if the window manager adjusted the requested rectangle.
         last_pos: None,
     });
     let ptr = Box::into_raw(data);
     unsafe {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), ptr as isize);
+        // Owned by the window it decorates, so it never floats above other
+        // applications' topmost windows on its own.
+        SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(-8), target.0 as isize);
+        apply_region(hwnd, scale);
     }
 
-    let dark = theme::is_dark_mode();
-    theme::apply_theme(hwnd, dark);
-
-    Some(hwnd)
-}
-
-pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
-    let data_ptr = get_data_mut(pin);
-    if data_ptr.is_null() {
-        return false;
-    }
-    let data = unsafe { &mut *data_ptr };
-    if !data.target_wnd.is_invalid() {
-        return false;
-    }
-    data.target_wnd = target;
-    data.scale = scale_for_dpi(dpi_of(target));
-
-    if !unsafe { IsWindowVisible(target).as_bool() } || is_window_rect_empty(target) {
-        data.proxy_mode = true;
-    }
-
-    let owner = if data.proxy_mode && !data.proxy_wnd.is_invalid() {
-        data.proxy_wnd
-    } else {
-        target
-    };
-    unsafe {
-        SetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(-8), owner.0 as isize);
-    }
-
-    let ex_style = unsafe { GetWindowLongW(target, GWL_EXSTYLE) };
-    let already_topmost = (ex_style & WS_EX_TOPMOST.0 as i32) != 0;
     if !already_topmost {
         unsafe {
             let _ = SetWindowPos(
@@ -381,16 +421,10 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
-        data.set_topmost = true;
     }
 
     unsafe {
-        size_and_position_pin(pin, data);
-        position_on_caption(pin, data, owner);
-    }
-
-    unsafe {
-        let _ = ShowWindow(pin, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 
     // No `SetForegroundWindow` here, although the original DeskPins calls one
@@ -400,13 +434,13 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
     // `overlay.rs`), so the call is always denied - and not before blocking
     // this thread for 0.9-1.9 s, with the pin's first `WM_PAINT` queued
     // behind it.  That queueing is the delay the pin used to show.
-    //
-    // Without the tracking timer the pin would never follow its target nor
-    // notice the target closing; the caller destroys the pin on `false`.
-    if unsafe { SetTimer(pin, 1, poll_rate_ms, None) } == 0 {
-        return false;
+    if unsafe { SetTimer(hwnd, 1, poll_rate_ms, None) } == 0 {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        return None;
     }
-    true
+    Some(hwnd)
 }
 
 /// Destroys every pin window.
@@ -495,34 +529,6 @@ unsafe extern "system" fn pin_window_proc(
     let data = &mut *data_ptr;
 
     match msg {
-        WM_CREATE => {
-            let _ = PostMessageW(
-                data.callback_wnd,
-                WM_PIN_STATUS,
-                WPARAM(hwnd.0 as usize),
-                LPARAM(1),
-            );
-            let mut rc = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut rc);
-            let w = rc.right - rc.left;
-            let h = rc.bottom - rc.top;
-            let sw = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
-            );
-            let sh = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
-                windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
-            );
-            let _ = SetWindowPos(
-                hwnd,
-                HWND::default(),
-                (sw - w) / 2,
-                (sh - h) / 2,
-                0,
-                0,
-                SWP_NOZORDER | SWP_NOSIZE,
-            );
-            LRESULT(0)
-        }
         WM_DESTROY => {
             if data.set_topmost && !data.target_wnd.is_invalid() {
                 let _ = SetWindowPos(
@@ -557,10 +563,6 @@ unsafe extern "system" fn pin_window_proc(
         WM_LBUTTONDOWN => {
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
-        }
-        WM_PIN_ASSIGN_WND => {
-            assign_target(hwnd, HWND(wparam.0 as *mut _), lparam.0 as u32);
-            LRESULT(1)
         }
         WM_PIN_RESET_TIMER => {
             if !data.target_wnd.is_invalid() {
@@ -655,23 +657,50 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
     false
 }
 
-unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
-    let style = GetWindowLongW(owner, GWL_STYLE);
-    let ex_style = GetWindowLongW(owner, GWL_EXSTYLE);
-    let btn_count = caption_button_count(style, ex_style);
-
-    let mut pin_rc = RECT::default();
-    let mut owner_rc = RECT::default();
-    let _ = GetWindowRect(pin, &mut pin_rc);
-    let _ = GetWindowRect(owner, &mut owner_rc);
-
-    let dpi = dpi_of(owner);
-    let btn_w = GetSystemMetricsForDpi(SM_CXSIZE, dpi);
-    let pin_w = pin_rc.right - pin_rc.left;
+/// Where a `pin_w`-wide pin sits on a caption: left of `btn_count` caption
+/// buttons of width `btn_w`, a small padding further left and a few pixels
+/// below the top edge, with the padding scaled to `dpi`.
+fn caption_origin(
+    owner_right: i32,
+    owner_top: i32,
+    btn_count: i32,
+    btn_w: i32,
+    pin_w: i32,
+    dpi: u32,
+) -> (i32, i32) {
     let pad = 20 * dpi as i32 / 96;
     let top = 3 * dpi as i32 / 96;
-    let x = owner_rc.right - (btn_count * btn_w) - pin_w - pad;
-    let y = owner_rc.top + top;
+    (
+        owner_right - btn_count * btn_w - pin_w - pad,
+        owner_top + top,
+    )
+}
+
+/// Where a pin `pin_width` wide belongs on `owner`'s caption right now.
+fn caption_position(owner: HWND, pin_width: i32) -> (i32, i32) {
+    let style = unsafe { GetWindowLongW(owner, GWL_STYLE) };
+    let ex_style = unsafe { GetWindowLongW(owner, GWL_EXSTYLE) };
+    let btn_count = caption_button_count(style, ex_style);
+
+    let mut owner_rc = RECT::default();
+    let _ = unsafe { GetWindowRect(owner, &mut owner_rc) };
+
+    let dpi = dpi_of(owner);
+    let btn_w = unsafe { GetSystemMetricsForDpi(SM_CXSIZE, dpi) };
+    caption_origin(
+        owner_rc.right,
+        owner_rc.top,
+        btn_count,
+        btn_w,
+        pin_width,
+        dpi,
+    )
+}
+
+unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
+    let mut pin_rc = RECT::default();
+    let _ = GetWindowRect(pin, &mut pin_rc);
+    let (x, y) = caption_position(owner, pin_rc.right - pin_rc.left);
 
     // The tracker polls several times a second even when nothing moves; skip
     // the window-manager round trip in that case.  A failed call is not
@@ -734,8 +763,7 @@ unsafe fn size_and_position_pin(pin: HWND, data: &PinData) {
         SWP_NOMOVE | SWP_NOZORDER,
     );
 
-    let region = build_scaled_region(gfx, data.scale);
-    let _ = SetWindowRgn(pin, region, false);
+    apply_region(pin, data.scale);
 }
 
 unsafe fn paint_pin(pin: HWND, data: &PinData) {
@@ -779,10 +807,6 @@ unsafe fn paint_pin(pin: HWND, data: &PinData) {
 
 fn get_data(pin: HWND) -> *const PinData {
     unsafe { GetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(0)) as *const PinData }
-}
-
-fn get_data_mut(pin: HWND) -> *mut PinData {
-    unsafe { GetWindowLongPtrW(pin, WINDOW_LONG_PTR_INDEX(0)) as *mut PinData }
 }
 
 fn is_window_rect_empty(hwnd: HWND) -> bool {
@@ -857,6 +881,24 @@ mod tests {
         assert_eq!(
             caption_button_count((SYS_MENU | MIN | MAX) as i32, HELP as i32),
             3
+        );
+    }
+
+    #[test]
+    fn the_pin_sits_left_of_the_caption_buttons() {
+        // 96 DPI, three 22 px buttons, a 32 px pin: 3 * 22 + 32 + 20 padding.
+        assert_eq!(
+            caption_origin(1000, 200, 3, 22, 32, 96),
+            (1000 - 66 - 32 - 20, 203)
+        );
+    }
+
+    #[test]
+    fn the_pin_offset_scales_with_the_display_dpi() {
+        // At 144 DPI the padding is 30 px and the top offset rounds to 4.
+        assert_eq!(
+            caption_origin(1000, 200, 3, 33, 48, 144),
+            (1000 - 99 - 48 - 30, 204)
         );
     }
 }

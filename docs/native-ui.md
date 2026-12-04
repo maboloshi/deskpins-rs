@@ -41,6 +41,9 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   Each pin repositions itself on a `WM_TIMER` at the configured tracking rate,
   but only when the caption position actually changed; a pin that sits still
   costs a few window queries per tick instead of a `SetWindowPos` round trip.
+  A new pin is created at its final size and caption position with its window
+  region already set, so its first paint is shaped and placed; the pin shape
+  for a given scale is built once and copied per pin.
 
   A new pin is put on screen without a foreground call.  The original
   DeskPins raises the clicked window with `SetForegroundWindow` after showing

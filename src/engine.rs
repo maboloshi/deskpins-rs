@@ -464,16 +464,19 @@ unsafe fn pin_block_reason(target: HWND) -> Option<&'static str> {
 
 unsafe fn pin_window(ctx: &mut Ctx, target: HWND) {
     let inst = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap_or_default().0);
-    if let Some(pin) = pin::create_pin(inst, ctx.hwnd, ctx.config.pin_color) {
-        if pin::assign_target(pin, target, ctx.config.track_rate) {
-            emit_pins(ctx);
-        } else {
-            let _ = DestroyWindow(pin);
-            let _ = ctx.events.send(Event::Error("err_pin_create"));
-        }
-    } else {
+    if pin::create_pin(
+        inst,
+        ctx.hwnd,
+        ctx.config.pin_color,
+        target,
+        ctx.config.track_rate,
+    )
+    .is_none()
+    {
         let _ = ctx.events.send(Event::Error("err_pin_create"));
+        return;
     }
+    emit_pins(ctx);
 }
 
 unsafe fn toggle_pin(ctx: &mut Ctx, target: HWND) {

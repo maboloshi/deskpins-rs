@@ -144,12 +144,6 @@ pub fn apply_window_theme(hwnd: HWND, dark: bool) {
     apply_control_theme(hwnd, dark);
 }
 
-/// Backwards-compatible helper used by pin windows: set the title bar and
-/// control theme together.
-pub fn apply_theme(hwnd: HWND, dark: bool) {
-    apply_window_theme(hwnd, dark);
-}
-
 /// Switch a single control between `DarkMode_Explorer` and the default theme.
 pub fn apply_control_theme(hwnd: HWND, dark: bool) {
     let mut name: Vec<u16> = if dark {
