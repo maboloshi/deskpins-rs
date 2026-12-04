@@ -256,6 +256,11 @@ struct PinData {
     pin_color: u32,
     scale: i32,
     set_topmost: bool,
+    /// Caption position the pin was last moved to.  The tracker polls every
+    /// `track_rate` milliseconds, but a window that is not moving keeps the
+    /// same caption position, so the `SetWindowPos` call is redundant then
+    /// (it is what makes an idle pin cost ~0.3 ms per tick).
+    last_pos: Option<(i32, i32)>,
 }
 
 // --- Public API ---
@@ -323,6 +328,7 @@ pub fn create_pin(
         pin_color,
         scale: PIN_SCALE,
         set_topmost: false,
+        last_pos: None,
     });
     let ptr = Box::into_raw(data);
     unsafe {
@@ -379,7 +385,7 @@ pub fn assign_target(pin: HWND, target: HWND, poll_rate_ms: u32) -> bool {
 
     unsafe {
         size_and_position_pin(pin, data);
-        position_on_caption(pin, owner);
+        position_on_caption(pin, data, owner);
     }
 
     unsafe {
@@ -616,7 +622,7 @@ unsafe fn poll_tick(pin: HWND, data: &mut PinData) {
         );
         data.set_topmost = true;
     }
-    position_on_caption(pin, owner);
+    position_on_caption(pin, data, owner);
 }
 
 unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
@@ -642,7 +648,7 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
     false
 }
 
-unsafe fn position_on_caption(pin: HWND, owner: HWND) {
+unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
     let style = GetWindowLongW(owner, WINDOW_LONG_PTR_INDEX(GWL_STYLE));
     let ex_style = GetWindowLongW(owner, GWL_EXSTYLE);
 
@@ -677,16 +683,27 @@ unsafe fn position_on_caption(pin: HWND, owner: HWND) {
     let pad = 20 * dpi as i32 / 96;
     let top = 3 * dpi as i32 / 96;
     let x = owner_rc.right - (btn_count * btn_w) - pin_w - pad;
+    let y = owner_rc.top + top;
 
-    let _ = SetWindowPos(
+    // The tracker polls several times a second even when nothing moves; skip
+    // the window-manager round trip in that case.  A failed call is not
+    // recorded, so the next tick tries again.
+    if data.last_pos == Some((x, y)) {
+        return;
+    }
+    if SetWindowPos(
         pin,
         HWND::default(),
         x,
-        owner_rc.top + top,
+        y,
         0,
         0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-    );
+    )
+    .is_ok()
+    {
+        data.last_pos = Some((x, y));
+    }
 }
 
 unsafe fn size_and_position_pin(pin: HWND, data: &PinData) {
