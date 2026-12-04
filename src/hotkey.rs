@@ -69,13 +69,15 @@ pub fn unregister_all(
         return;
     }
 
-    if enter_pin.vk != 0 {
+    // Mirror `register_all`: a hotkey that was never registered because it
+    // has no modifier must not be unregistered either.
+    if enter_pin.vk != 0 && enter_pin.modifiers != 0 {
         unsafe {
             let _ = UnregisterHotKey(hwnd, HotkeyId::EnterPinMode as i32);
         }
     }
 
-    if toggle_pin.vk != 0 {
+    if toggle_pin.vk != 0 && toggle_pin.modifiers != 0 {
         unsafe {
             let _ = UnregisterHotKey(hwnd, HotkeyId::TogglePin as i32);
         }

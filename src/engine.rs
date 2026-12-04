@@ -45,6 +45,9 @@ pub struct PinInfo {
 #[derive(Debug)]
 pub enum Event {
     Pins(Vec<PinInfo>),
+    /// The engine replaced the running configuration (for example after a
+    /// hotkey registration failed and the previous values were restored).
+    Config(Config),
     Error(&'static str),
     Warning(&'static str),
 }
@@ -323,7 +326,32 @@ unsafe fn apply_config(ctx: &mut Ctx, new_cfg: Config) {
             &new_cfg.hotkey_enter_pin,
             &new_cfg.hotkey_toggle_pin,
         ) {
-            let _ = ctx.events.send(Event::Warning("err_hotkey"));
+            // Registration can fail after the first hotkey was accepted, so
+            // drop whatever the new configuration managed to register, put the
+            // previous hotkeys back and keep the configuration on disk in step
+            // with what is actually registered.
+            hotkey::unregister_all(
+                ctx.hwnd,
+                new_cfg.hotkeys_enabled,
+                &new_cfg.hotkey_enter_pin,
+                &new_cfg.hotkey_toggle_pin,
+            );
+            ctx.config.hotkeys_enabled = old.hotkeys_enabled;
+            ctx.config.hotkey_enter_pin = old.hotkey_enter_pin.clone();
+            ctx.config.hotkey_toggle_pin = old.hotkey_toggle_pin.clone();
+            let restored = hotkey::register_all(
+                ctx.hwnd,
+                old.hotkeys_enabled,
+                &old.hotkey_enter_pin,
+                &old.hotkey_toggle_pin,
+            );
+            let _ = ctx.config.save();
+            let _ = ctx.events.send(Event::Config(ctx.config.clone()));
+            if restored {
+                let _ = ctx.events.send(Event::Warning("err_hotkey_reverted"));
+            } else {
+                let _ = ctx.events.send(Event::Error("err_hotkey"));
+            }
         }
     }
 

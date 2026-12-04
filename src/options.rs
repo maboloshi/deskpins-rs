@@ -834,6 +834,15 @@ impl OptionsState {
             dialog::message_box(self.dlg, &lang::get("err_hotkey_format"), true);
             return;
         }
+        if enter.vk != 0 && enter == toggle {
+            // The second RegisterHotKey for the same combination always fails,
+            // so one of the two actions would silently stop working.
+            dialog::message_box(self.dlg, &lang::get("err_hotkey_duplicate"), true);
+            unsafe {
+                let _ = SetFocus(self.controls.hk_toggle);
+            }
+            return;
+        }
 
         let mut cfg = self.cfg.clone();
         cfg.track_rate = rate;

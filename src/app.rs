@@ -208,6 +208,7 @@ impl App {
                 Event::Warning(key) => {
                     dialog::message_box(self.hwnd, &lang::get(key), false);
                 }
+                Event::Config(cfg) => self.cfg = cfg,
             }
         }
     }

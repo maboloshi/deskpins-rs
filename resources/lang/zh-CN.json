@@ -63,6 +63,8 @@
   "about_pins_used": "已钉窗口数",
   "about_links": "https://efotinis.neocities.org/deskpins/index.html",
   "err_hotkey_format": "热键格式无效，请使用类似 Ctrl+F11 的格式。",
+  "err_hotkey_duplicate": "两个热键不能相同。",
+  "err_hotkey_reverted": "该热键已被其他程序占用，仍使用原来的热键。",
   "err_save_config": "无法保存配置。",
   "err_track_rate": "跟踪频率必须在 5 到 1000 毫秒之间。"
 }
