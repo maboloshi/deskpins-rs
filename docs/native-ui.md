@@ -38,6 +38,16 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   the arming click never arrives within 1.5 s, so one lost click cannot block
   every later attempt.
 
+  The engine thread disables the IME for itself before it creates any window
+  (`ImmDisableIME`).  Without that, Windows attaches a 64-bit input context to
+  the first click on each new pin window and holds the button message back
+  until `WM_IME_SETCONTEXT` and `WM_SETFOCUS` complete: measured at ~630 ms
+  from the mouse hook to the pin's window procedure, against ~30 ms for the
+  original 32-bit DeskPins.  Disabling it also keeps the text-input stack
+  (about 40 MB) out of the process.  The call only affects this thread, so the
+  dialogs on the main thread keep their normal input behaviour; if it fails,
+  the pin simply falls back to the old timing.
+
   Each pin repositions itself on a `WM_TIMER` at the configured tracking rate,
   but only when the caption position actually changed; a pin that sits still
   costs a few window queries per tick instead of a `SetWindowPos` round trip.

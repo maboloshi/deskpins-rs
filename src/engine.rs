@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW,
     FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW,
@@ -25,6 +26,14 @@ use crate::config::Config;
 use crate::hotkey;
 use crate::overlay::{self, WM_PIN_REQ};
 use crate::pin::{self, WM_PIN_STATUS};
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    /// `TRUE` on success.  Disables the IME for the given thread; must be
+    /// called before that thread's first top-level window receives
+    /// `WM_CREATE`.
+    fn ImmDisableIME(id_thread: u32) -> i32;
+}
 
 const WM_ENGINE_WAKE: u32 = WM_APP + 20;
 
@@ -133,6 +142,19 @@ fn engine_main(
     event_tx: Sender<Event>,
     ready_tx: Sender<Result<isize, String>>,
 ) {
+    // Every window on this thread is a decoration: the pin, the pin-mode
+    // overlay and the engine's own message window never take text input.  If
+    // the IME is left enabled, Windows attaches a 64-bit IME/TSF input context
+    // to each new pin window: the first click on a fresh pin then waits for
+    // `WM_IME_SETCONTEXT`/`WM_SETFOCUS` before `WM_LBUTTONDOWN` is delivered
+    // (measured at ~630 ms, against ~30 ms for the original 32-bit DeskPins on
+    // the same machine).  Disabling it here also keeps the text-input stack
+    // (about 40 MB) out of the process.  A failure only restores that old
+    // behaviour, so the result is not worth reporting to the user.
+    unsafe {
+        ImmDisableIME(GetCurrentThreadId());
+    }
+
     unsafe {
         let inst = HINSTANCE(GetModuleHandleW(PCWSTR::null()).unwrap_or_default().0);
         pin::register_class(inst);
