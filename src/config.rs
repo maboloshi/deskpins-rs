@@ -51,7 +51,9 @@ impl HotkeyDef {
 #[serde(default)]
 pub struct Config {
     // --- Pins ---
-    /// Pin colour in 0xBBGGRR format.
+    /// Pin colour in `0x00BBGGRR` format, the same layout as a Win32
+    /// `COLORREF`; the options dialog passes it to and from `ChooseColorW`
+    /// without swapping channels.
     pub pin_color: u32,
     /// Pin marker edge length in DIPs (96-DPI pixels).  The pin is drawn at
     /// this size scaled by the target window's DPI.

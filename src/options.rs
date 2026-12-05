@@ -1416,29 +1416,27 @@ fn hotkey_from_control(raw: u32) -> HotkeyDef {
     HotkeyDef { vk, modifiers }
 }
 
-fn pick_color(owner: HWND, current_bgr: u32) -> Option<u32> {
+/// Ask for a new pin colour.
+///
+/// The config already stores the colour in `0x00BBGGRR` — the same layout as
+/// `COLORREF` — so the value goes to and from `ChooseColorW` unchanged.  A
+/// channel swap here used to make the dialog open on the wrong colour and turn
+/// a picked red into a blue pin.
+fn pick_color(owner: HWND, current: u32) -> Option<u32> {
     let mut custom = [COLORREF(0); 16];
     let mut cc = CHOOSECOLORW {
         lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
         hwndOwner: owner,
-        rgbResult: COLORREF(bgr_to_rgb(current_bgr)),
+        rgbResult: COLORREF(current),
         lpCustColors: custom.as_mut_ptr(),
         Flags: CC_RGBINIT | CC_FULLOPEN,
         ..Default::default()
     };
     if unsafe { ChooseColorW(&mut cc).as_bool() } {
-        Some(rgb_to_bgr(cc.rgbResult.0))
+        Some(cc.rgbResult.0)
     } else {
         None
     }
-}
-
-fn bgr_to_rgb(bgr: u32) -> u32 {
-    ((bgr & 0xFF) << 16) | (bgr & 0xFF00) | ((bgr >> 16) & 0xFF)
-}
-
-fn rgb_to_bgr(rgb: u32) -> u32 {
-    ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
 }
 
 /// Whether DeskPins is registered to start with Windows.
