@@ -4,18 +4,20 @@
 //! keeps the pin positioned correctly and restores the `WS_EX_TOPMOST`
 //! style if the target application removes it.
 //!
-//! The pin image is loaded from the embedded `pin.bmp` (16×16, 4-bit
-//! indexed, magenta = transparent).  Palette entries for white / silver /
-//! gray are recoloured at load time to match the user's chosen pin colour.
+//! The pin image is loaded from the embedded `pin.bmp` (64×64, 4-bit
+//! indexed, magenta = transparent).  Every palette entry is recoloured at
+//! load time to the user's chosen pin colour by keeping its shading and
+//! swapping hue/saturation, so the artwork looks the same in any colour.
 //!
 //! **Proxy mode**: when the target window is hidden/minimized/VCL,
 //! we find a visible child-owned window to use as the anchor.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CBM_INIT, CombineRgn, CreateCompatibleDC, CreateDIBitmap, CreateRectRgn,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GDI_REGION_TYPE, GetDC, HRGN, RGN_COPY,
-    RGN_OR, ReleaseDC, SRCCOPY, SelectObject, SetWindowRgn, StretchBlt,
+    BeginPaint, CBM_INIT, COLORONCOLOR, CombineRgn, CreateCompatibleDC, CreateDIBitmap,
+    CreateRectRgn, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GDI_REGION_TYPE, GetDC,
+    HALFTONE, HRGN, RGN_COPY, RGN_OR, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode,
+    SetWindowRgn, StretchBlt,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -39,19 +41,17 @@ pub const WM_PIN_STATUS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP +
 pub const WM_PIN_RESET_TIMER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 5;
 pub const WM_PIN_GET_PINNED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 6;
 
-// --- Embedded pin bitmap (16×16, 4-bit indexed, magenta = transparent) ---
+// --- Embedded pin bitmap (64×64, 4-bit indexed, magenta = transparent) ---
 
 static BMP_DATA: &[u8] = include_bytes!("../resources/pin.bmp");
 
 /// Pre-loaded pin graphics — created once in `register_class`.
 struct PinGfx {
-    /// Original BMP dimensions (before scaling).
+    /// Source dimensions of the artwork.
     src_width: i32,
     src_height: i32,
-    /// Palette indices for the three recolourable colours.
-    idx_white: u8,
-    idx_silver: u8,
-    idx_gray: u8,
+    /// Palette entries that carry the artwork: (index, r, g, b).
+    colours: Vec<(u8, u8, u8, u8)>,
     /// Palette index used as the transparent colour.
     magenta_idx: Option<u8>,
     /// Offset in BMP_DATA where pixel bits start.
@@ -66,34 +66,63 @@ unsafe impl Sync for PinGfx {}
 
 static PIN_GFX: OnceLock<PinGfx> = OnceLock::new();
 
-/// Base scale at 96 DPI. Actual size follows the target window's DPI.
-const PIN_SCALE: i32 = 2;
+/// Size of a pin in DIPs; the actual pixels follow the target window's DPI.
+const PIN_BASE: i32 = 32;
 
-fn scale_for_dpi(dpi: u32) -> i32 {
-    ((dpi as i32 * PIN_SCALE) as f32 / 96.0).round().max(1.0) as i32
+/// Saturation at which the artwork is drawn as-is; a pin colour with less
+/// saturation washes the artwork out, a fully saturated one keeps it.
+const PIN_REFERENCE_SATURATION: f32 = 0.9;
+
+fn size_for_dpi(dpi: u32) -> i32 {
+    ((PIN_BASE * dpi as i32 + 48) / 96).max(1)
 }
 
 fn dpi_of(hwnd: HWND) -> u32 {
     unsafe { GetDpiForWindow(hwnd).max(96) }
 }
 
-/// Lighten a colour (50 % blend with white) — matches original `Util::Clr::light`.
-fn lighten(c: u32) -> u32 {
-    let r = c & 0xFF;
-    let g = (c >> 8) & 0xFF;
-    let b = (c >> 16) & 0xFF;
-    let lr = r + (255 - r) / 2;
-    let lg = g + (255 - g) / 2;
-    let lb = b + (255 - b) / 2;
-    lr | (lg << 8) | (lb << 16)
+/// Split a colour into hue / saturation / value, each 0..=1.
+fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let r = r as f32 / 255.0;
+    let g = g as f32 / 255.0;
+    let b = b as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let chroma = max - min;
+    let hue = if chroma == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / chroma).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / chroma + 2.0) / 6.0
+    } else {
+        ((r - g) / chroma + 4.0) / 6.0
+    };
+    let saturation = if max == 0.0 { 0.0 } else { chroma / max };
+    (hue, saturation, max)
 }
 
-/// Darken a colour (50 %) — matches original `Util::Clr::dark`.
-fn darken(c: u32) -> u32 {
-    let r = (c & 0xFF) / 2;
-    let g = ((c >> 8) & 0xFF) / 2;
-    let b = ((c >> 16) & 0xFF) / 2;
-    r | (g << 8) | (b << 16)
+/// Pack hue / saturation / value back into a `0x00BBGGRR` colour.
+fn hsv_to_colour(h: f32, s: f32, v: f32) -> u32 {
+    let channel = |n: f32| {
+        let k = (n + h * 6.0).rem_euclid(6.0);
+        let f = v - v * s * (k.min(4.0 - k)).clamp(0.0, 1.0);
+        (f * 255.0).round() as u32
+    };
+    // Standard conversion: red is f(5), green f(3), blue f(1).
+    channel(1.0) | (channel(3.0) << 8) | (channel(5.0) << 16)
+}
+
+/// Recolour one palette entry for the chosen pin colour: the entry keeps its
+/// brightness, takes the pin colour's hue and follows its saturation, so the
+/// drawn shading survives any colour (and a grey choice gives a grey pin).
+fn recolour_entry(r: u8, g: u8, b: u8, hue: f32, saturation: f32) -> u32 {
+    let (_, entry_saturation, value) = rgb_to_hsv(r, g, b);
+    if entry_saturation < 0.1 {
+        return (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
+    }
+    let saturation = (entry_saturation * saturation / PIN_REFERENCE_SATURATION).min(1.0);
+    hsv_to_colour(hue, saturation, value)
 }
 
 /// One-time initialisation: parse the embedded BMP and find palette entries.
@@ -126,9 +155,7 @@ unsafe fn init_pin_gfx() {
     let palette_offset = 54;
     let row_bytes = ((width as usize) * 4).div_ceil(32) * 4;
 
-    let mut idx_white: Option<u8> = None;
-    let mut idx_silver: Option<u8> = None;
-    let mut idx_gray: Option<u8> = None;
+    let mut colours: Vec<(u8, u8, u8, u8)> = Vec::new();
     let mut magenta_idx: Option<u8> = None;
 
     for i in 0..palette_entries {
@@ -136,42 +163,41 @@ unsafe fn init_pin_gfx() {
         let b = data[off];
         let g = data[off + 1];
         let r = data[off + 2];
-        match (r, g, b) {
-            (255, 255, 255) => idx_white = Some(i as u8),
-            (192, 192, 192) => idx_silver = Some(i as u8),
-            (128, 128, 128) => idx_gray = Some(i as u8),
-            (255, 0, 255) => magenta_idx = Some(i as u8),
-            _ => {}
+        if (r, g, b) == (255, 0, 255) {
+            magenta_idx = Some(i as u8);
+        } else {
+            colours.push((i as u8, r, g, b));
         }
     }
 
-    let (idx_white, idx_silver, idx_gray) = match (idx_white, idx_silver, idx_gray) {
-        (Some(w), Some(s), Some(g)) => (w, s, g),
-        _ => return,
-    };
+    if colours.is_empty() {
+        return;
+    }
 
     let _ = PIN_GFX.set(PinGfx {
         src_width: width,
         src_height: height,
-        idx_white,
-        idx_silver,
-        idx_gray,
+        colours,
         magenta_idx,
         pixel_offset,
         row_bytes,
     });
 }
 
-/// Build a window region matching the pin bitmap scaled to `scale`.
-unsafe fn build_scaled_region(gfx: &PinGfx, scale: i32) -> windows::Win32::Graphics::Gdi::HRGN {
+/// Build a window region matching the pin bitmap drawn at `size` pixels.
+unsafe fn build_region(gfx: &PinGfx, size: i32) -> windows::Win32::Graphics::Gdi::HRGN {
+    let width = gfx.src_width.max(1);
+    let height = gfx.src_height.max(1);
     let mut region = CreateRectRgn(0, 0, 0, 0);
     if let Some(magenta) = gfx.magenta_idx {
         let data = BMP_DATA;
-        for y in 0..gfx.src_height {
+        for y in 0..height {
             let row_off = gfx.pixel_offset + (y as usize) * gfx.row_bytes;
+            let top = (height - 1 - y) * size / height;
+            let bottom = (height - y) * size / height;
             let mut x = 0i32;
-            while x < gfx.src_width {
-                while x < gfx.src_width {
+            while x < width {
+                while x < width {
                     let byte = data[row_off + (x as usize) / 2];
                     let idx = if x % 2 == 0 { byte >> 4 } else { byte & 0x0F };
                     if idx != magenta {
@@ -179,11 +205,11 @@ unsafe fn build_scaled_region(gfx: &PinGfx, scale: i32) -> windows::Win32::Graph
                     }
                     x += 1;
                 }
-                if x >= gfx.src_width {
+                if x >= width {
                     break;
                 }
                 let seg_start = x;
-                while x < gfx.src_width {
+                while x < width {
                     let byte = data[row_off + (x as usize) / 2];
                     let idx = if x % 2 == 0 { byte >> 4 } else { byte & 0x0F };
                     if idx == magenta {
@@ -191,26 +217,21 @@ unsafe fn build_scaled_region(gfx: &PinGfx, scale: i32) -> windows::Win32::Graph
                     }
                     x += 1;
                 }
-                let rect = CreateRectRgn(
-                    seg_start * scale,
-                    (gfx.src_height - 1 - y) * scale,
-                    x * scale,
-                    (gfx.src_height - y) * scale,
-                );
+                let rect = CreateRectRgn(seg_start * size / width, top, x * size / width, bottom);
                 CombineRgn(region, region, rect, RGN_OR);
                 let _ = DeleteObject(rect);
             }
         }
     } else {
         let _ = DeleteObject(region);
-        region = CreateRectRgn(0, 0, gfx.src_width * scale, gfx.src_height * scale);
+        region = CreateRectRgn(0, 0, size, size);
     }
     region
 }
 
-/// One master window region per pin scale.  `build_scaled_region` walks the
-/// bitmap and issues a GDI call per opaque run, which is far too much work to
-/// repeat for every pin; the scale only changes between displays.
+/// One master window region per pin size.  `build_region` walks the bitmap and
+/// issues a GDI call per opaque run, which is far too much work to repeat for
+/// every pin; the size only changes between displays.
 struct RegionCache(Mutex<Vec<(i32, HRGN)>>);
 
 // GDI handles are only touched on the engine thread.
@@ -219,23 +240,23 @@ unsafe impl Sync for RegionCache {}
 
 static REGIONS: OnceLock<RegionCache> = OnceLock::new();
 
-unsafe fn master_region(scale: i32) -> Option<HRGN> {
+unsafe fn master_region(size: i32) -> Option<HRGN> {
     let gfx = PIN_GFX.get()?;
     let cache = REGIONS.get_or_init(|| RegionCache(Mutex::new(Vec::new())));
     let mut regions = cache.0.lock().ok()?;
-    if let Some((_, region)) = regions.iter().find(|(s, _)| *s == scale) {
+    if let Some((_, region)) = regions.iter().find(|(s, _)| *s == size) {
         return Some(*region);
     }
-    let region = build_scaled_region(gfx, scale);
-    regions.push((scale, region));
+    let region = build_region(gfx, size);
+    regions.push((size, region));
     Some(region)
 }
 
 /// Shapes `pin` like the pin bitmap.  `SetWindowRgn` takes ownership of the
 /// handle it is given, so each window receives a copy and the cached master
 /// stays valid for the next pin.
-unsafe fn apply_region(pin: HWND, scale: i32) -> bool {
-    let Some(master) = master_region(scale) else {
+unsafe fn apply_region(pin: HWND, size: i32) -> bool {
+    let Some(master) = master_region(size) else {
         return false;
     };
     let copy = CreateRectRgn(0, 0, 0, 0);
@@ -256,24 +277,34 @@ unsafe fn apply_region(pin: HWND, scale: i32) -> bool {
 /// Build a recoloured HBITMAP for the given pin colour.
 unsafe fn make_coloured_bitmap(pin_color: u32) -> Option<windows::Win32::Graphics::Gdi::HBITMAP> {
     let gfx = PIN_GFX.get()?;
-    // Config stores 0xBBGGRR; the bitmap palette and lighten/darken work in RGB.
+    // Config stores 0xBBGGRR; the palette is patched in RGB below.
     let pin_color = (pin_color & 0xFF) << 16 | (pin_color & 0xFF00) | (pin_color >> 16) & 0xFF;
-
-    let lc = lighten(pin_color);
-    let dc = darken(pin_color);
+    let (hue, saturation, _) = rgb_to_hsv(
+        ((pin_color >> 16) & 0xFF) as u8,
+        ((pin_color >> 8) & 0xFF) as u8,
+        (pin_color & 0xFF) as u8,
+    );
 
     // Copy BMP data and patch palette entries.
     let mut buf = BMP_DATA.to_vec();
     let palette_off = 54;
-    let mut patch = |idx: u8, clr: u32| {
+    for &(idx, r, g, b) in &gfx.colours {
+        let clr = recolour_entry(r, g, b, hue, saturation);
         let off = palette_off + (idx as usize) * 4;
         buf[off] = (clr & 0xFF) as u8; // B
         buf[off + 1] = ((clr >> 8) & 0xFF) as u8; // G
         buf[off + 2] = ((clr >> 16) & 0xFF) as u8; // R
-    };
-    patch(gfx.idx_white, lc); // white  → light(pin_color)
-    patch(gfx.idx_silver, pin_color); // silver → pin_color (the actual colour)
-    patch(gfx.idx_gray, dc); // gray   → dark(pin_color)
+    }
+    // The key colour never paints a pixel, but HALFTONE blends it into the
+    // scaled edges; give it the pin's dark shade so the rim stays in the
+    // artwork's palette instead of glowing magenta.
+    if let Some(idx) = gfx.magenta_idx {
+        let rim = hsv_to_colour(hue, saturation.min(1.0), 0.2);
+        let off = palette_off + (idx as usize) * 4;
+        buf[off] = (rim & 0xFF) as u8;
+        buf[off + 1] = ((rim >> 8) & 0xFF) as u8;
+        buf[off + 2] = ((rim >> 16) & 0xFF) as u8;
+    }
 
     let dc_screen = GetDC(None);
     let dib_ptr = buf[14..].as_ptr();
@@ -297,7 +328,8 @@ struct PinData {
     proxy_wnd: HWND,
     proxy_mode: bool,
     pin_color: u32,
-    scale: i32,
+    /// Edge length in pixels for the target display's DPI.
+    size: i32,
     set_topmost: bool,
     /// Caption position the pin was last moved to.  The tracker polls every
     /// `track_rate` milliseconds, but a window that is not moving keeps the
@@ -356,11 +388,9 @@ pub fn create_pin(
     poll_rate_ms: u32,
     bring_to_front: bool,
 ) -> Option<HWND> {
-    let gfx = PIN_GFX.get()?;
-    let scale = scale_for_dpi(dpi_of(target));
-    let width = gfx.src_width * scale;
-    let height = gfx.src_height * scale;
-    let (x, y) = caption_position(target, width);
+    PIN_GFX.get()?;
+    let size = size_for_dpi(dpi_of(target));
+    let (x, y) = caption_position(target, size);
 
     // Hidden and minimised targets are followed through a visible child
     // window instead; that proxy is picked on the first tracking tick.
@@ -379,8 +409,8 @@ pub fn create_pin(
             WS_POPUP,
             x,
             y,
-            width,
-            height,
+            size,
+            size,
             None,
             None,
             instance,
@@ -398,7 +428,7 @@ pub fn create_pin(
         proxy_wnd: HWND(std::ptr::null_mut()),
         proxy_mode,
         pin_color,
-        scale,
+        size,
         set_topmost: !already_topmost,
         // Left for the first tracking tick to confirm: it costs one cheap
         // `SetWindowPos` on a position that is already right, and it corrects
@@ -411,7 +441,7 @@ pub fn create_pin(
         // Owned by the window it decorates, so it never floats above other
         // applications' topmost windows on its own.
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(-8), target.0 as isize);
-        apply_region(hwnd, scale);
+        apply_region(hwnd, size);
     }
     if bring_to_front {
         hand_foreground_over(target);
@@ -649,9 +679,9 @@ unsafe fn poll_tick(pin: HWND, data: &mut PinData) {
         return;
     }
 
-    let scale = scale_for_dpi(dpi_of(owner));
-    if scale != data.scale {
-        data.scale = scale;
+    let size = size_for_dpi(dpi_of(owner));
+    if size != data.size {
+        data.size = size;
         size_and_position_pin(pin, data);
     }
 
@@ -784,23 +814,21 @@ fn caption_button_count(style: i32, ex_style: i32) -> i32 {
 }
 
 unsafe fn size_and_position_pin(pin: HWND, data: &PinData) {
-    let Some(gfx) = PIN_GFX.get() else {
+    if PIN_GFX.get().is_none() {
         return;
-    };
-    let width = gfx.src_width * data.scale;
-    let height = gfx.src_height * data.scale;
+    }
 
     let _ = SetWindowPos(
         pin,
         HWND::default(),
         0,
         0,
-        width,
-        height,
+        data.size,
+        data.size,
         SWP_NOMOVE | SWP_NOZORDER,
     );
 
-    apply_region(pin, data.scale);
+    apply_region(pin, data.size);
 }
 
 unsafe fn paint_pin(pin: HWND, data: &PinData) {
@@ -823,12 +851,15 @@ unsafe fn paint_pin(pin: HWND, data: &PinData) {
         return;
     }
     let old_bmp = SelectObject(mem_dc, coloured);
+    // The artwork is drawn down to the pin size; HALFTONE keeps the shading
+    // instead of dropping every other pixel (the default COLORONCOLOR).
+    SetStretchBltMode(dc, HALFTONE);
     let _ = StretchBlt(
         dc,
         0,
         0,
-        gfx.src_width * data.scale,
-        gfx.src_height * data.scale,
+        data.size,
+        data.size,
         mem_dc,
         0,
         0,
@@ -836,6 +867,7 @@ unsafe fn paint_pin(pin: HWND, data: &PinData) {
         gfx.src_height,
         SRCCOPY,
     );
+    SetStretchBltMode(dc, COLORONCOLOR);
     SelectObject(mem_dc, old_bmp);
     let _ = DeleteDC(mem_dc);
     let _ = DeleteObject(coloured);
