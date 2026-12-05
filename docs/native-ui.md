@@ -56,6 +56,16 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   A pin created by Auto-Pin never takes the foreground: that window appeared
   on its own.
 
+  Removing a pin clears the target's `WS_EX_TOPMOST` with
+  `SWP_ASYNCWINDOWPOS`, so the request is posted to the target's thread
+  instead of sent from the engine thread.  A synchronous `SetWindowPos` on a
+  window owned by another thread waits for that thread to handle
+  `WM_WINDOWPOSCHANGING`: 3–6 ms against a thread that pumps its queue,
+  ~190 ms against one that pumps every 20 ms, and as long as it takes against
+  one that never pumps.  The pin's own teardown was queued behind that wait;
+  now the pin disappears immediately and the target leaves the topmost band
+  as soon as its thread gets to the request.
+
 - **Auto-Pin** (`src/autopin.rs`) watches `EVENT_OBJECT_CREATE` on the whole
   desktop and pins windows that match a rule after a short delay.  The hook
   deliberately ignores the windows this process creates (pins, the pin-mode

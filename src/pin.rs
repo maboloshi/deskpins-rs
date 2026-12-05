@@ -23,9 +23,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
     HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, KillTimer,
     LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_DESTROY,
+    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
     WS_SYSMENU,
 };
@@ -558,6 +558,16 @@ unsafe extern "system" fn pin_window_proc(
     match msg {
         WM_DESTROY => {
             if data.set_topmost && !data.target_wnd.is_invalid() {
+                // Post this instead of sending it.  `SetWindowPos` on a window
+                // owned by another thread is a synchronous send: win32k waits
+                // for that thread to handle `WM_WINDOWPOSCHANGING` before it
+                // returns.  Measured here: 3-6 ms against a thread that pumps
+                // its queue, ~190 ms against one that pumps every 20 ms, 3.3 s
+                // against one that never pumps.  Sending it from `WM_DESTROY`
+                // held the whole engine thread (and this window's own
+                // teardown) for that long; `SWP_ASYNCWINDOWPOS` lets the
+                // target's thread apply the change on its own time while this
+                // thread finishes destroying the pin.
                 let _ = SetWindowPos(
                     data.target_wnd,
                     HWND_NOTOPMOST,
@@ -565,7 +575,7 @@ unsafe extern "system" fn pin_window_proc(
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
             let _ = KillTimer(hwnd, 1);
