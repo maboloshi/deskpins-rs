@@ -395,6 +395,29 @@ unsafe fn apply_config(ctx: &mut Ctx, new_cfg: Config) {
         }
     }
 
+    // The pin is a decoration the user just changed; applying it only to pins
+    // created afterwards would leave the windows already on screen stale.
+    if old.pin_color != new_cfg.pin_color || old.pin_size != new_cfg.pin_size {
+        for pin in pin::enumerate_pins() {
+            if old.pin_color != new_cfg.pin_color {
+                let _ = SendMessageW(
+                    pin,
+                    pin::WM_PIN_SET_COLOR,
+                    WPARAM(new_cfg.pin_color as usize),
+                    LPARAM(0),
+                );
+            }
+            if old.pin_size != new_cfg.pin_size {
+                let _ = SendMessageW(
+                    pin,
+                    pin::WM_PIN_SET_SIZE,
+                    WPARAM(new_cfg.pin_size as usize),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
     if old.autopin_enabled != new_cfg.autopin_enabled || old.autopin_delay != new_cfg.autopin_delay
     {
         kill_timer(ctx.hwnd, 1);
@@ -495,6 +518,7 @@ unsafe fn pin_window(ctx: &mut Ctx, target: HWND, bring_to_front: bool) {
         inst,
         ctx.hwnd,
         ctx.config.pin_color,
+        ctx.config.pin_size,
         target,
         ctx.config.track_rate,
         bring_to_front,

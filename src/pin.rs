@@ -13,23 +13,25 @@
 //! we find a visible child-owned window to use as the anchor.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CBM_INIT, COLORONCOLOR, CombineRgn, CreateCompatibleDC, CreateDIBitmap,
     CreateRectRgn, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, GDI_REGION_TYPE, GetDC,
-    HALFTONE, HRGN, RGN_COPY, RGN_OR, ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode,
-    SetWindowRgn, StretchBlt,
+    HALFTONE, HRGN, InvalidateRect, RGN_COPY, RGN_OR, ReleaseDC, SRCCOPY, SelectObject,
+    SetStretchBltMode, SetWindowRgn, StretchBlt,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GWL_EXSTYLE, GWL_STYLE,
     GetWindowLongPtrW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
     HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, KillTimer,
-    LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_DESTROY,
-    WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_CONTEXTHELP,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-    WS_SYSMENU,
+    LoadCursorFromFileW, PostMessageW, RegisterClassExW, SM_CXSIZE, SM_CYCAPTION, SMTO_ABORTIFHUNG,
+    SMTO_BLOCK, SW_HIDE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, TITLEBARINFOEX, WINDOW_LONG_PTR_INDEX, WM_DESTROY,
+    WM_GETTITLEBARINFOEX, WM_LBUTTONDOWN, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_TIMER,
+    WNDCLASSEXW, WS_EX_CONTEXTHELP, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 use windows::core::PCWSTR;
 
@@ -40,6 +42,10 @@ use std::sync::{Mutex, OnceLock};
 pub const WM_PIN_STATUS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 pub const WM_PIN_RESET_TIMER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 5;
 pub const WM_PIN_GET_PINNED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 6;
+/// New edge length in DIPs; applied to the pin that already exists.
+pub const WM_PIN_SET_SIZE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 7;
+/// New pin colour, in the config's 0xBBGGRR format.
+pub const WM_PIN_SET_COLOR: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 8;
 
 // --- Embedded pin bitmap (64×64, 4-bit indexed, magenta = transparent) ---
 
@@ -66,15 +72,59 @@ unsafe impl Sync for PinGfx {}
 
 static PIN_GFX: OnceLock<PinGfx> = OnceLock::new();
 
-/// Size of a pin in DIPs; the actual pixels follow the target window's DPI.
-const PIN_BASE: i32 = 32;
-
 /// Saturation at which the artwork is drawn as-is; a pin colour with less
 /// saturation washes the artwork out, a fully saturated one keeps it.
 const PIN_REFERENCE_SATURATION: f32 = 0.9;
 
-fn size_for_dpi(dpi: u32) -> i32 {
-    ((PIN_BASE * dpi as i32 + 48) / 96).max(1)
+/// Smallest edge length a pin is ever drawn at, in pixels.  Only reachable on
+/// a window narrower than the pin, where covering the caption buttons would be
+/// worse than a small pin.
+const PIN_MIN_PX: i32 = 8;
+
+/// Edge length in pixels of a pin configured as `dip` DIPs wide.
+fn size_for_dip(dip: u32, dpi: u32) -> i32 {
+    (((dip as i32) * (dpi as i32) + 48) / 96).max(PIN_MIN_PX)
+}
+
+/// The rectangles a pin is placed against, in screen pixels.
+#[derive(Clone, Copy)]
+struct CaptionFrame {
+    /// Title bar top.
+    top: i32,
+    /// Title bar height.
+    height: i32,
+    /// Right edge of the title bar, where the caption buttons end.
+    right: i32,
+    /// Visible window edges.
+    window_left: i32,
+    window_right: i32,
+    /// Caption buttons the window draws.
+    button_count: i32,
+    button_width: i32,
+}
+
+/// Where a pin of `size` pixels belongs on a caption band.
+///
+/// Vertical: centred on the band, but never above it.  A pin taller than the
+/// bar bleeds into the client area — the pin has to look attached to the
+/// window, not floating over whatever sits above it.
+///
+/// Horizontal: left of the caption buttons, with a gap that follows the bar
+/// height, and never outside the visible window.  On a narrow window the pin
+/// slides left over the title text, and when even that does not fit it is
+/// shrunk rather than allowed to cover the buttons.
+///
+/// Returns the pin's top-left corner and its final edge length.
+fn place_pin(frame: CaptionFrame, size: i32, dpi: u32) -> (i32, i32, i32) {
+    let margin = (2 * dpi as i32 / 96).max(1);
+    let gap = (frame.height / 4).max(margin);
+    let buttons_left = frame.right - frame.button_count * frame.button_width;
+    let room = (buttons_left - gap - (frame.window_left + margin))
+        .min(frame.window_right - frame.window_left - 2 * margin);
+    let size = size.min(room.max(PIN_MIN_PX));
+    let x = (buttons_left - gap - size).max(frame.window_left + margin);
+    let y = (frame.top + (frame.height - size) / 2).max(frame.top);
+    (x, y, size)
 }
 
 fn dpi_of(hwnd: HWND) -> u32 {
@@ -328,8 +378,12 @@ struct PinData {
     proxy_wnd: HWND,
     proxy_mode: bool,
     pin_color: u32,
+    /// Configured edge length in DIPs, from the options dialog.
+    size_dip: u32,
     /// Edge length in pixels for the target display's DPI.
     size: i32,
+    /// Title bar measured for the owner at its current size and DPI.
+    caption: Option<CaptionCache>,
     set_topmost: bool,
     /// Caption position the pin was last moved to.  The tracker polls every
     /// `track_rate` milliseconds, but a window that is not moving keeps the
@@ -384,19 +438,36 @@ pub fn create_pin(
     instance: windows::Win32::Foundation::HINSTANCE,
     callback: HWND,
     pin_color: u32,
+    pin_size_dip: u32,
     target: HWND,
     poll_rate_ms: u32,
     bring_to_front: bool,
 ) -> Option<HWND> {
     PIN_GFX.get()?;
-    let size = size_for_dpi(dpi_of(target));
-    let (x, y) = caption_position(target, size);
 
     // Hidden and minimised targets are followed through a visible child
     // window instead; that proxy is picked on the first tracking tick.
     let proxy_mode = !unsafe { IsWindowVisible(target).as_bool() } || is_window_rect_empty(target);
     let already_topmost =
         (unsafe { GetWindowLongW(target, GWL_EXSTYLE) } & WS_EX_TOPMOST.0 as i32) != 0;
+
+    let mut data = Box::new(PinData {
+        callback_wnd: callback,
+        target_wnd: target,
+        proxy_wnd: HWND(std::ptr::null_mut()),
+        proxy_mode,
+        pin_color,
+        size_dip: pin_size_dip,
+        size: 0,
+        caption: None,
+        set_topmost: !already_topmost,
+        // Left for the first tracking tick to confirm: it costs one cheap
+        // `SetWindowPos` on a position that is already right, and it corrects
+        // the pin if the window manager adjusted the requested rectangle.
+        last_pos: None,
+    });
+    let (x, y, size) = unsafe { compute_placement(target, &mut data) };
+    data.size = size;
 
     let name = class_name();
     let hwnd = unsafe {
@@ -422,19 +493,6 @@ pub fn create_pin(
         _ => return None,
     };
 
-    let data = Box::new(PinData {
-        callback_wnd: callback,
-        target_wnd: target,
-        proxy_wnd: HWND(std::ptr::null_mut()),
-        proxy_mode,
-        pin_color,
-        size,
-        set_topmost: !already_topmost,
-        // Left for the first tracking tick to confirm: it costs one cheap
-        // `SetWindowPos` on a position that is already right, and it corrects
-        // the pin if the window manager adjusted the requested rectangle.
-        last_pos: None,
-    });
     let ptr = Box::into_raw(data);
     unsafe {
         SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(0), ptr as isize);
@@ -637,12 +695,35 @@ unsafe extern "system" fn pin_window_proc(
             }
             LRESULT(0)
         }
+        WM_PIN_SET_SIZE => {
+            data.size_dip = wparam.0 as u32;
+            let owner = pin_owner(data);
+            if !owner.is_invalid() {
+                position_on_caption(hwnd, data, owner);
+            }
+            LRESULT(0)
+        }
+        WM_PIN_SET_COLOR => {
+            data.pin_color = wparam.0 as u32;
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
         WM_PIN_GET_PINNED => LRESULT(data.target_wnd.0 as isize),
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
 // --- Helpers ---
+
+/// The window whose title bar the pin currently decorates: the target itself,
+/// or the visible proxy found for a hidden / minimised target.
+fn pin_owner(data: &PinData) -> HWND {
+    if data.proxy_mode && !data.proxy_wnd.is_invalid() {
+        data.proxy_wnd
+    } else {
+        data.target_wnd
+    }
+}
 
 unsafe fn poll_tick(pin: HWND, data: &mut PinData) {
     if !IsWindow(data.target_wnd).as_bool() {
@@ -657,11 +738,7 @@ unsafe fn poll_tick(pin: HWND, data: &mut PinData) {
         return;
     }
 
-    let owner = if data.proxy_mode && !data.proxy_wnd.is_invalid() {
-        data.proxy_wnd
-    } else {
-        data.target_wnd
-    };
+    let owner = pin_owner(data);
 
     let owner_visible = IsWindowVisible(owner).as_bool() && !IsIconic(owner).as_bool();
     let pin_visible = IsWindowVisible(pin).as_bool();
@@ -677,12 +754,6 @@ unsafe fn poll_tick(pin: HWND, data: &mut PinData) {
     }
     if !owner_visible {
         return;
-    }
-
-    let size = size_for_dpi(dpi_of(owner));
-    if size != data.size {
-        data.size = size;
-        size_and_position_pin(pin, data);
     }
 
     let ex_style = GetWindowLongW(data.target_wnd, GWL_EXSTYLE);
@@ -724,50 +795,168 @@ unsafe fn select_proxy(pin: HWND, data: &mut PinData) -> bool {
     false
 }
 
-/// Where a `pin_w`-wide pin sits on a caption: left of `btn_count` caption
-/// buttons of width `btn_w`, a small padding further left and a few pixels
-/// below the top edge, with the padding scaled to `dpi`.
-fn caption_origin(
-    owner_right: i32,
-    owner_top: i32,
-    btn_count: i32,
-    btn_w: i32,
-    pin_w: i32,
-    dpi: u32,
-) -> (i32, i32) {
-    let pad = 20 * dpi as i32 / 96;
-    let top = 3 * dpi as i32 / 96;
-    (
-        owner_right - btn_count * btn_w - pin_w - pad,
-        owner_top + top,
-    )
+/// The title bar inside a window rectangle, cached for the owner's current
+/// size and DPI: the bar only moves or resizes together with the window, so a
+/// moving window keeps the offsets and a resize invalidates them.
+#[derive(Clone, Copy)]
+struct CaptionOffsets {
+    /// Title bar top, relative to the window rectangle.
+    top: i32,
+    /// Title bar height in pixels.
+    height: i32,
+    /// Distance from the window's right edge to the title bar's right edge.
+    right: i32,
+    /// Distance from the window rectangle's left edge to the visible edge.
+    visible_left: i32,
+    /// Distance from the window rectangle's right edge to the visible edge.
+    visible_right: i32,
 }
 
-/// Where a pin `pin_width` wide belongs on `owner`'s caption right now.
-fn caption_position(owner: HWND, pin_width: i32) -> (i32, i32) {
-    let style = unsafe { GetWindowLongW(owner, GWL_STYLE) };
-    let ex_style = unsafe { GetWindowLongW(owner, GWL_EXSTYLE) };
-    let btn_count = caption_button_count(style, ex_style);
+#[derive(Clone, Copy)]
+struct CaptionCache {
+    owner: HWND,
+    width: i32,
+    height: i32,
+    dpi: u32,
+    offsets: CaptionOffsets,
+}
 
-    let mut owner_rc = RECT::default();
-    let _ = unsafe { GetWindowRect(owner, &mut owner_rc) };
-
-    let dpi = dpi_of(owner);
-    let btn_w = unsafe { GetSystemMetricsForDpi(SM_CXSIZE, dpi) };
-    caption_origin(
-        owner_rc.right,
-        owner_rc.top,
-        btn_count,
-        btn_w,
-        pin_width,
-        dpi,
+/// The window's visible frame.  `GetWindowRect` includes the resize border
+/// that DWM draws outside the visible edge, which on a 150 % display is about
+/// 11 px of frame a decoration must not be placed in.
+unsafe fn visible_frame(hwnd: HWND) -> RECT {
+    let mut rect = RECT::default();
+    let _ = GetWindowRect(hwnd, &mut rect);
+    let mut extended = RECT::default();
+    if DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_EXTENDED_FRAME_BOUNDS,
+        (&raw mut extended).cast(),
+        std::mem::size_of::<RECT>() as u32,
     )
+    .is_ok()
+        && extended.right > extended.left
+        && extended.bottom > extended.top
+    {
+        return extended;
+    }
+    rect
+}
+
+/// The window's title bar rectangle in screen coordinates.
+///
+/// `WM_GETTITLEBARINFOEX` is a synchronous send to another process, so it is
+/// bounded by a timeout: a hung application would otherwise stall every pin
+/// that decorates it.  The answer is cached by [`caption_offsets`], so this
+/// runs once per window geometry rather than once per tracking tick.
+unsafe fn query_title_bar(hwnd: HWND) -> Option<RECT> {
+    let mut info = TITLEBARINFOEX {
+        cbSize: std::mem::size_of::<TITLEBARINFOEX>() as u32,
+        ..Default::default()
+    };
+    let mut result = 0usize;
+    let answered = SendMessageTimeoutW(
+        hwnd,
+        WM_GETTITLEBARINFOEX,
+        WPARAM(0),
+        LPARAM(&raw mut info as isize),
+        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+        50,
+        Some(&mut result),
+    )
+    .0 != 0;
+    let bar = info.rcTitleBar;
+    (answered && bar.right > bar.left && bar.bottom > bar.top).then_some(bar)
+}
+
+/// Where the title bar sits inside `win`, measured once per window geometry.
+///
+/// `GetTitleBarInfo` reports the bar of windows that draw their own caption
+/// (WinUI 3, Chromium) as well as the classic frame; when it does not answer,
+/// the system caption height anchored at the visible top is a usable stand-in.
+///
+/// Deriving the bar from the client rectangle instead would fold a menu bar
+/// into the "title bar", and the pin would then be centred over the menu.
+unsafe fn measure_caption(owner: HWND, win: &RECT, dpi: u32) -> CaptionOffsets {
+    let visible = visible_frame(owner);
+    let bar_height = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) }.max(1);
+    match query_title_bar(owner) {
+        Some(bar) => CaptionOffsets {
+            top: bar.top - win.top,
+            height: bar.bottom - bar.top,
+            right: win.right - bar.right,
+            visible_left: visible.left - win.left,
+            visible_right: win.right - visible.right,
+        },
+        None => CaptionOffsets {
+            top: visible.top - win.top,
+            height: bar_height,
+            right: win.right - visible.right,
+            visible_left: visible.left - win.left,
+            visible_right: win.right - visible.right,
+        },
+    }
+}
+
+unsafe fn caption_offsets(
+    owner: HWND,
+    win: &RECT,
+    dpi: u32,
+    cache: &mut Option<CaptionCache>,
+) -> CaptionOffsets {
+    let width = win.right - win.left;
+    let height = win.bottom - win.top;
+    if let Some(cached) = cache
+        && cached.owner == owner
+        && cached.width == width
+        && cached.height == height
+        && cached.dpi == dpi
+    {
+        return cached.offsets;
+    }
+    let offsets = measure_caption(owner, win, dpi);
+    *cache = Some(CaptionCache {
+        owner,
+        width,
+        height,
+        dpi,
+        offsets,
+    });
+    offsets
+}
+
+/// Screen position and edge length the pin wants for its current owner.
+unsafe fn compute_placement(owner: HWND, data: &mut PinData) -> (i32, i32, i32) {
+    let mut win = RECT::default();
+    let _ = GetWindowRect(owner, &mut win);
+    let dpi = dpi_of(owner);
+    let caption = caption_offsets(owner, &win, dpi, &mut data.caption);
+
+    let style = GetWindowLongW(owner, GWL_STYLE);
+    let ex_style = GetWindowLongW(owner, GWL_EXSTYLE);
+    let button_count = caption_button_count(style, ex_style);
+    let button_w = GetSystemMetricsForDpi(SM_CXSIZE, dpi);
+
+    let frame = CaptionFrame {
+        top: win.top + caption.top,
+        height: caption.height,
+        right: win.right - caption.right,
+        window_left: win.left + caption.visible_left,
+        window_right: win.right - caption.visible_right,
+        button_count,
+        button_width: button_w,
+    };
+    place_pin(frame, size_for_dip(data.size_dip, dpi), dpi)
 }
 
 unsafe fn position_on_caption(pin: HWND, data: &mut PinData, owner: HWND) {
-    let mut pin_rc = RECT::default();
-    let _ = GetWindowRect(pin, &mut pin_rc);
-    let (x, y) = caption_position(owner, pin_rc.right - pin_rc.left);
+    let (x, y, size) = compute_placement(owner, data);
+    if size != data.size {
+        data.size = size;
+        size_and_position_pin(pin, data);
+        let _ = InvalidateRect(pin, None, false);
+        data.last_pos = None;
+    }
 
     // The tracker polls several times a second even when nothing moves; skip
     // the window-manager round trip in that case.  A failed call is not
@@ -953,21 +1142,89 @@ mod tests {
         );
     }
 
+    /// A caption band at `top` that is `height` tall and ends at `right`, on a
+    /// window spanning `window_left..window_right`.
+    fn frame(
+        top: i32,
+        height: i32,
+        right: i32,
+        window_left: i32,
+        window_right: i32,
+        button_count: i32,
+        button_width: i32,
+    ) -> CaptionFrame {
+        CaptionFrame {
+            top,
+            height,
+            right,
+            window_left,
+            window_right,
+            button_count,
+            button_width,
+        }
+    }
+
     #[test]
     fn the_pin_sits_left_of_the_caption_buttons() {
-        // 96 DPI, three 22 px buttons, a 32 px pin: 3 * 22 + 32 + 20 padding.
+        // 96 DPI, three 22 px buttons, a 24 px pin in a 29 px bar: gap 7 px.
         assert_eq!(
-            caption_origin(1000, 200, 3, 22, 32, 96),
-            (1000 - 66 - 32 - 20, 203)
+            place_pin(frame(200, 29, 1000, 0, 1000, 3, 22), 24, 96),
+            (1000 - 66 - 7 - 24, 202, 24)
         );
     }
 
     #[test]
-    fn the_pin_offset_scales_with_the_display_dpi() {
-        // At 144 DPI the padding is 30 px and the top offset rounds to 4.
+    fn a_pin_taller_than_the_bar_bleeds_downwards_only() {
+        // Centring a 48 px pin in a 29 px bar would put it above the window, so
+        // it is pushed back down to the bar's top and overhangs the client.
         assert_eq!(
-            caption_origin(1000, 200, 3, 33, 48, 144),
-            (1000 - 99 - 48 - 30, 204)
+            place_pin(frame(200, 29, 1000, 0, 1000, 3, 22), 48, 96),
+            (1000 - 66 - 7 - 48, 200, 48)
         );
+    }
+
+    #[test]
+    fn a_narrow_window_pulls_the_pin_left_of_the_buttons() {
+        assert_eq!(
+            place_pin(frame(200, 29, 150, 0, 150, 3, 22), 48, 96),
+            (150 - 66 - 7 - 48, 200, 48)
+        );
+    }
+
+    #[test]
+    fn a_window_narrower_than_the_pin_shrinks_it_before_it_covers_the_buttons() {
+        // 100 px window, 66 px of buttons, 7 px gap and a 2 px margin leave
+        // 25 px for the pin.
+        assert_eq!(
+            place_pin(frame(200, 29, 100, 0, 100, 3, 22), 48, 96),
+            (2, 202, 25)
+        );
+    }
+
+    #[test]
+    fn a_window_narrower_than_its_own_buttons_keeps_a_minimum_pin() {
+        assert_eq!(
+            place_pin(frame(200, 29, 20, 0, 20, 3, 22), 48, 96),
+            (2, 210, 8)
+        );
+    }
+
+    #[test]
+    fn the_pin_metrics_scale_with_the_display_dpi() {
+        // At 144 DPI the buttons are 46 px wide and a 24 DIP pin is 36 px.
+        assert_eq!(
+            place_pin(frame(200, 29, 1000, 0, 1000, 3, 46), 48, 144),
+            (1000 - 138 - 7 - 48, 200, 48)
+        );
+    }
+
+    #[test]
+    fn the_configured_size_is_converted_from_dips() {
+        assert_eq!(size_for_dip(16, 96), 16);
+        assert_eq!(size_for_dip(24, 96), 24);
+        assert_eq!(size_for_dip(32, 96), 32);
+        assert_eq!(size_for_dip(16, 144), 24);
+        assert_eq!(size_for_dip(24, 144), 36);
+        assert_eq!(size_for_dip(32, 144), 48);
     }
 }

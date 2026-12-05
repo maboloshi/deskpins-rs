@@ -55,6 +55,25 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   region already set, so its first paint is shaped and placed; the pin shape
   for a given scale is built once and copied per pin.
 
+  The pin's edge length is the configured DIP value (small 16, medium 24,
+  large 32) scaled by the target window's DPI.  It is placed against the
+  window's real title bar — `WM_GETTITLEBARINFOEX` under a 50 ms
+  `SMTO_ABORTIFHUNG` timeout, because a hung target must not stall the tracker
+  — cached per window size and DPI so moving a window costs nothing.  A
+  window with no measurable bar (borderless, desktop) falls back to the system
+  caption height anchored at the visible top.  The bar is measured instead of
+  derived from the client rectangle because a menu bar would otherwise be
+  folded into the "title bar" and the pin would hang over the menu.
+
+  Vertically the pin is centred on the bar but never above it: a pin taller
+  than the bar overhangs into the client area rather than floating over
+  whatever sits above the window.  Horizontally it sits left of the caption
+  buttons with a gap of a quarter of the bar height, clipped to the visible
+  window; on a narrow window it slides over the title text, and when even that
+  does not fit it shrinks instead of covering the buttons.  The visible frame
+  comes from `DWMWA_EXTENDED_FRAME_BOUNDS`: `GetWindowRect` includes the
+  resize border that DWM draws outside the visible edge.
+
   Pinning a window by clicking it also brings that window to the foreground,
   as the original DeskPins does.  The raise is `SetForegroundWindow` on a
   throwaway thread: the call is a request Windows completes out of band, so
@@ -101,8 +120,11 @@ reachable from a Latin keyboard.
 
 `Options` (`src/options.rs`) is a tabbed dialog with four pages:
 
-- **Pins**: pin colour (with the system colour picker), tracking rate,
-  tray double-click behaviour and "Run on startup".
+- **Pins**: pin colour (with the system colour picker), pin size (small /
+  medium / large), tracking rate, tray double-click behaviour and
+  "Run on startup".  Applying options updates the pins already on screen:
+  the engine sends the new colour and size to every pin window instead of
+  waiting for the next pin.
 - **Auto-Pin**: turns Auto-Pin on or off, sets the delay before a matching
   window is pinned and shows how many enabled rules there are.  Rule editing
   is still done in `config.json` (see Known limitations), so the page carries
@@ -153,9 +175,6 @@ was checked on a 150 % display.
 - The hotkey control cannot represent the Windows-key modifier.  A
   Win-modified hotkey configured directly in `config.json` still works, but
   editing that hotkey in Options drops the Win modifier.
-- Changing the pin colour affects newly created pins; existing pins keep
-  the colour they were created with (the reused engine applies options to
-  new pins and the tracking rate to existing ones).
 - Auto-Pin rules cannot be created or edited in the UI: the Options page
   switches Auto-Pin on and sets its delay, and the rules themselves live in
   `config.json` as `title_pattern` / `class_pattern` pairs.  A full editor

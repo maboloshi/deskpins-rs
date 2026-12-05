@@ -23,13 +23,13 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
-    CallWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt, GetParent,
-    GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageW, SetDlgItemInt, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS,
-    WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETTINGCHANGE,
+    BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL, CB_GETLBTEXT, CB_RESETCONTENT,
+    CB_SETCURSEL, CallWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt,
+    GetParent, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetDlgItemInt, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT,
+    WM_INITDIALOG, WM_KILLFOCUS, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETTINGCHANGE,
 };
 use windows::core::PCWSTR;
 
@@ -39,7 +39,7 @@ use crate::lang;
 use crate::theme::{self, Brushes, Palette};
 
 const CLIENT_W: i32 = 420;
-const CLIENT_H: i32 = 300;
+const CLIENT_H: i32 = 330;
 
 const IDC_TAB: i32 = 100;
 const IDC_PAGE_PANEL: i32 = 101;
@@ -55,6 +55,8 @@ const IDC_GROUP_TRAY: i32 = 118;
 const IDC_DOUBLE_CLICK: i32 = 119;
 const IDC_GROUP_SYSTEM: i32 = 120;
 const IDC_STARTUP: i32 = 121;
+const IDC_SIZE_LABEL: i32 = 122;
+const IDC_SIZE_COMBO: i32 = 123;
 
 const IDC_HOTKEYS_ENABLE: i32 = 130;
 const IDC_GROUP_HOTKEYS: i32 = 131;
@@ -96,6 +98,8 @@ struct Controls {
     track_edit: HWND,
     track_spin: HWND,
     track_ms: HWND,
+    size_label: HWND,
+    size_combo: HWND,
     group_tray: HWND,
     double_click: HWND,
     group_system: HWND,
@@ -225,7 +229,7 @@ impl OptionsState {
             10,
             10,
             400,
-            238,
+            270,
         );
         unsafe {
             SendMessageW(
@@ -243,7 +247,7 @@ impl OptionsState {
             11,
             38,
             398,
-            209,
+            241,
         );
 
         // --- Pins page ---
@@ -255,7 +259,7 @@ impl OptionsState {
             18,
             44,
             384,
-            78,
+            108,
         );
         c.color_label = mk(label, "", dialog::SS_LEFT, IDC_COLOR_LABEL, 28, 62, 104, 22);
         c.swatch = mk(
@@ -300,13 +304,24 @@ impl OptionsState {
             24,
         );
         c.track_ms = mk(label, "", dialog::SS_LEFT, IDC_TRACK_MS, 220, 92, 60, 22);
+        c.size_label = mk(label, "", dialog::SS_LEFT, IDC_SIZE_LABEL, 28, 120, 100, 22);
+        c.size_combo = mk(
+            windows::core::w!("COMBOBOX"),
+            "",
+            dialog::WS_TABSTOP | dialog::WS_VSCROLL | dialog::CBS_DROPDOWNLIST,
+            IDC_SIZE_COMBO,
+            136,
+            118,
+            120,
+            200,
+        );
         c.group_tray = mk(
             group,
             "",
             dialog::BS_GROUPBOX,
             IDC_GROUP_TRAY,
             18,
-            130,
+            160,
             384,
             56,
         );
@@ -316,7 +331,7 @@ impl OptionsState {
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_DOUBLE_CLICK,
             28,
-            150,
+            180,
             364,
             22,
         );
@@ -326,7 +341,7 @@ impl OptionsState {
             dialog::BS_GROUPBOX,
             IDC_GROUP_SYSTEM,
             18,
-            194,
+            224,
             384,
             48,
         );
@@ -336,7 +351,7 @@ impl OptionsState {
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_STARTUP,
             28,
-            210,
+            240,
             340,
             22,
         );
@@ -350,6 +365,8 @@ impl OptionsState {
             c.track_edit,
             c.track_spin,
             c.track_ms,
+            c.size_label,
+            c.size_combo,
             c.group_tray,
             c.double_click,
             c.group_system,
@@ -532,7 +549,7 @@ impl OptionsState {
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             dialog::IDOK,
             228,
-            262,
+            292,
             84,
             28,
         );
@@ -542,7 +559,7 @@ impl OptionsState {
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDCANCEL,
             320,
-            262,
+            292,
             84,
             28,
         );
@@ -588,6 +605,7 @@ impl OptionsState {
             install_hotkey_paint(self.controls.hk_enter);
             install_hotkey_paint(self.controls.hk_toggle);
             install_combo_paint(self.controls.lang_combo);
+            install_combo_paint(self.controls.size_combo);
         }
         self.set_tab_items();
         self.load_values();
@@ -717,6 +735,30 @@ impl OptionsState {
         dialog::set_text(self.controls.change_color, &lang::get("opt_change"));
         dialog::set_text(self.controls.track_label, &lang::get("opt_track_rate"));
         dialog::set_text(self.controls.track_ms, &lang::get("opt_ms"));
+        dialog::set_text(self.controls.size_label, &lang::get("opt_pin_size"));
+        let combo = self.controls.size_combo;
+        unsafe {
+            SendMessageW(combo, CB_RESETCONTENT, WPARAM(0), LPARAM(0));
+            for key in [
+                "opt_pin_size_small",
+                "opt_pin_size_medium",
+                "opt_pin_size_large",
+            ] {
+                let text = dialog::wide(&lang::get(key));
+                SendMessageW(
+                    combo,
+                    CB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(text.as_ptr() as isize),
+                );
+            }
+            SendMessageW(
+                combo,
+                CB_SETCURSEL,
+                WPARAM(pin_size_index(self.cfg.pin_size)),
+                LPARAM(0),
+            );
+        }
         dialog::set_text(self.controls.group_tray, &lang::get("section_tray"));
         dialog::set_text(
             self.controls.double_click,
@@ -773,7 +815,7 @@ impl OptionsState {
         for control in self.all_controls() {
             // The themed combo box always paints a light field; fall back to
             // the classic control so WM_CTLCOLOR brushes can darken it.
-            if control == self.controls.lang_combo {
+            if control == self.controls.lang_combo || control == self.controls.size_combo {
                 theme::apply_control_theme(control, false);
             } else {
                 theme::apply_control_theme(control, palette.dark);
@@ -836,7 +878,7 @@ impl OptionsState {
             dialog::place(control, s(x), s(y), s(w), s(h));
         };
 
-        p(self.controls.tab, 10, 10, 400, 238);
+        p(self.controls.tab, 10, 10, 400, 270);
         let item_width = s(100);
         let item_height = s(24);
         unsafe {
@@ -848,9 +890,9 @@ impl OptionsState {
             );
         }
         self.fit_tab_width();
-        p(self.controls.panel, 10, 38, 400, 210);
+        p(self.controls.panel, 10, 38, 400, 242);
 
-        p(self.controls.group_pin, 18, 44, 384, 78);
+        p(self.controls.group_pin, 18, 44, 384, 108);
         p(self.controls.color_label, 28, 62, 104, 22);
         p(self.controls.swatch, 136, 60, 46, 22);
         p(self.controls.change_color, 192, 59, 102, 24);
@@ -858,10 +900,12 @@ impl OptionsState {
         p(self.controls.track_edit, 136, 90, 58, 24);
         p(self.controls.track_spin, 194, 90, 20, 24);
         p(self.controls.track_ms, 220, 92, 60, 22);
-        p(self.controls.group_tray, 18, 130, 384, 56);
-        p(self.controls.double_click, 28, 150, 364, 22);
-        p(self.controls.group_system, 18, 194, 384, 48);
-        p(self.controls.startup, 28, 210, 340, 22);
+        p(self.controls.size_label, 28, 120, 100, 22);
+        p(self.controls.size_combo, 136, 118, 120, 200);
+        p(self.controls.group_tray, 18, 160, 384, 56);
+        p(self.controls.double_click, 28, 180, 364, 22);
+        p(self.controls.group_system, 18, 224, 384, 48);
+        p(self.controls.startup, 28, 240, 340, 22);
 
         p(self.controls.hotkeys_enable, 28, 46, 300, 22);
         p(self.controls.group_hotkeys, 18, 76, 384, 104);
@@ -883,8 +927,8 @@ impl OptionsState {
         p(self.controls.lang_combo, 168, 58, 220, 200);
         p(self.controls.lang_note, 28, 104, 364, 44);
 
-        p(self.controls.ok, 228, 262, 84, 28);
-        p(self.controls.cancel, 320, 262, 84, 28);
+        p(self.controls.ok, 228, 292, 84, 28);
+        p(self.controls.cancel, 320, 292, 84, 28);
     }
 
     /// Shrink the tab control to the width of its tabs so no light
@@ -1009,6 +1053,10 @@ impl OptionsState {
 
         let mut cfg = self.cfg.clone();
         cfg.track_rate = rate;
+        let selected_size = unsafe {
+            SendMessageW(self.controls.size_combo, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32
+        };
+        cfg.pin_size = pin_size_dip(selected_size);
         cfg.double_click_tray = checked(self.controls.double_click);
         let startup = checked(self.controls.startup);
         cfg.run_on_startup = startup;
@@ -1257,6 +1305,33 @@ fn language_label(index: i32) -> String {
         2 => "简体中文".to_string(),
         _ => "English".to_string(),
     }
+}
+
+/// Pin edge lengths the dialog offers, in DIPs.  The pin is drawn at this size
+/// scaled by the target window's DPI; the values sit below a typical title bar
+/// so the marker reads as decoration rather than as a second close button.
+const PIN_SIZES: [u32; 3] = [16, 24, 32];
+
+/// Combo index for a configured size, rounding to the nearest offered value so
+/// a hand-edited `config.json` still shows a sensible selection.
+fn pin_size_index(dip: u32) -> usize {
+    let mut best = 0;
+    let mut best_delta = u32::MAX;
+    for (index, size) in PIN_SIZES.iter().enumerate() {
+        let delta = size.abs_diff(dip);
+        if delta < best_delta {
+            best = index;
+            best_delta = delta;
+        }
+    }
+    best
+}
+
+fn pin_size_dip(index: i32) -> u32 {
+    PIN_SIZES
+        .get(index as usize)
+        .copied()
+        .unwrap_or(PIN_SIZES[1])
 }
 
 fn language_index(code: &str) -> i32 {
@@ -1738,7 +1813,25 @@ unsafe fn paint_combo(hwnd: HWND) {
     }
 
     let index = SendMessageW(hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
-    let text = language_label(index.max(0));
+    // Read the selection from the control itself: the dialog has more than one
+    // combo box, so the painter cannot assume the language list.
+    let mut buf = [0u16; 64];
+    let text = if index < 0 {
+        String::new()
+    } else {
+        let len = SendMessageW(
+            hwnd,
+            CB_GETLBTEXT,
+            WPARAM(index as usize),
+            LPARAM(buf.as_mut_ptr() as isize),
+        )
+        .0 as i32;
+        if len > 0 {
+            String::from_utf16_lossy(&buf[..len as usize])
+        } else {
+            String::new()
+        }
+    };
     let mut text_wide = dialog::wide(&text);
     let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = rect;

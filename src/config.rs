@@ -42,11 +42,20 @@ impl HotkeyDef {
 }
 
 /// All user-configurable options.
+///
+/// `default` keeps every older `config.json` loadable: a build that adds a
+/// field must not make the previous file unreadable, because `Config::load`
+/// moves an unparsable file aside and falls back to the defaults, losing the
+/// user's hotkeys, colour and Auto-Pin rules.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     // --- Pins ---
     /// Pin colour in 0xBBGGRR format.
     pub pin_color: u32,
+    /// Pin marker edge length in DIPs (96-DPI pixels).  The pin is drawn at
+    /// this size scaled by the target window's DPI.
+    pub pin_size: u32,
     /// Tracking poll interval in milliseconds.
     pub track_rate: u32,
     /// Require double-click on tray to enter pin mode.
@@ -73,6 +82,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             pin_color: 0x0000FF, // red (BGR)
+            pin_size: 24,
             track_rate: 20,
             double_click_tray: false,
             run_on_startup: false,
@@ -102,6 +112,7 @@ impl Config {
     /// Keep values inside the range the UI allows.  The file is plain text,
     /// and a zero tracking rate or delay would spin the engine thread.
     fn sanitise(&mut self) {
+        self.pin_size = self.pin_size.clamp(12, 48);
         self.track_rate = self.track_rate.clamp(5, 1000);
         self.autopin_delay = self.autopin_delay.max(10);
     }
@@ -192,20 +203,24 @@ mod tests {
     #[test]
     fn sanitise_clamps_values_outside_the_ui_range() {
         let mut cfg = Config {
+            pin_size: 0,
             track_rate: 0,
             autopin_delay: 0,
             ..Config::default()
         };
         cfg.sanitise();
+        assert_eq!(cfg.pin_size, 12);
         assert_eq!(cfg.track_rate, 5);
         assert_eq!(cfg.autopin_delay, 10);
 
         let mut cfg = Config {
+            pin_size: 400,
             track_rate: 100_000,
             autopin_delay: 5,
             ..Config::default()
         };
         cfg.sanitise();
+        assert_eq!(cfg.pin_size, 48);
         assert_eq!(cfg.track_rate, 1000);
         assert_eq!(cfg.autopin_delay, 10);
     }
@@ -213,12 +228,24 @@ mod tests {
     #[test]
     fn sanitise_keeps_valid_values() {
         let mut cfg = Config {
+            pin_size: 24,
             track_rate: 20,
             autopin_delay: 200,
             ..Config::default()
         };
         cfg.sanitise();
+        assert_eq!(cfg.pin_size, 24);
         assert_eq!(cfg.track_rate, 20);
         assert_eq!(cfg.autopin_delay, 200);
+    }
+
+    #[test]
+    fn a_config_file_from_before_the_pin_size_setting_still_loads() {
+        // Adding a field must not quarantine the user's existing settings.
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        value.as_object_mut().unwrap().remove("pin_size");
+        let cfg: Config = serde_json::from_value(value).unwrap();
+        assert_eq!(cfg.pin_size, Config::default().pin_size);
+        assert_eq!(cfg.pin_color, Config::default().pin_color);
     }
 }
