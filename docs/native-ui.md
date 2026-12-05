@@ -131,6 +131,13 @@ version, pin count and a `SysLink` pointing at the original project.
 - Push buttons, the tab strip, the hotkey controls and the language combo
   are native controls drawn by their parent (`WM_DRAWITEM` / a window
   subclass) so they do not fall back to light system colours.
+- The tray popup menu is drawn by the shell, so it needs the process-wide
+  opt-in instead: `SetPreferredAppMode` (`ForceDark` / `Default`),
+  `AllowDarkModeForWindow` and `FlushMenuThemes`, all undocumented uxtheme
+  exports resolved by name with the ordinal as a fallback.  `FlushMenuThemes`
+  is what makes the switch take effect without restarting; it is re-applied on
+  `ImmersiveColorSet`.  Where those exports are missing the menu stays light
+  instead of failing.
 
 ## DPI
 
@@ -142,8 +149,7 @@ was checked on a 150 % display.
 ## Known limitations
 
 - Classic system UI that Windows itself does not theme stays light in dark
-  mode: message boxes, the tray context menu and `ChooseColor`.  They are
-  deliberately left native.
+  mode: message boxes and `ChooseColor`.  They are deliberately left native.
 - The hotkey control cannot represent the Windows-key modifier.  A
   Win-modified hotkey configured directly in `config.json` still works, but
   editing that hotkey in Options drops the Win modifier.

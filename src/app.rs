@@ -28,6 +28,7 @@ use crate::engine::{Command, Engine, Event, PinInfo};
 use crate::error::{Error, Result};
 use crate::lang;
 use crate::options;
+use crate::theme;
 use crate::tray::{self, TrayAction, TrayIcon};
 use crate::win32_raw::MAKEINTRESOURCEW;
 
@@ -154,6 +155,10 @@ pub fn run() -> Result<()> {
             return Err(Error::App(lang::get("err_wnd_class")));
         }
     };
+
+    // The tray menu is drawn by the shell, which only honours the dark theme
+    // after the process opts in through uxtheme.
+    theme::apply_menu_theme(hwnd);
 
     let icon = unsafe { LoadIconW(instance, MAKEINTRESOURCEW(1)) }.unwrap_or_default();
     let mut tray = TrayIcon::new(hwnd, icon);
@@ -434,7 +439,12 @@ unsafe extern "system" fn main_proc(
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
-            // Open dialogs receive this broadcast themselves and repaint.
+            // Open dialogs receive this broadcast themselves and repaint; the
+            // tray menu has no window of its own, so the opt-in is refreshed
+            // here to make a running icon follow a light/dark switch.
+            if !app_ptr.is_null() && theme::is_theme_change_message(lparam.0) {
+                theme::apply_menu_theme(hwnd);
+            }
             LRESULT(0)
         }
         WM_ENDSESSION => {

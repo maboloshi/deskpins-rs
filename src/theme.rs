@@ -2,18 +2,24 @@
 //!
 //! Dark mode is more than the title bar: the dialogs paint their own
 //! background and hand out brushes through `WM_CTLCOLOR*`, and child
-//! controls are switched to the `DarkMode_Explorer` theme.
+//! controls are switched to the `DarkMode_Explorer` theme.  The tray popup
+//! menu has no window of its own — the shell draws it — so it needs a
+//! process-wide opt-in instead, see [`apply_menu_theme`].
 
-use windows::Win32::Foundation::{COLORREF, HWND};
+use std::ffi::CStr;
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::{COLORREF, HMODULE, HWND};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HBRUSH};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::UI::Controls::SetWindowTheme;
-use windows::core::PCWSTR;
+use windows::core::{PCSTR, PCWSTR};
 
 /// Convert 8-bit RGB components to a Win32 `COLORREF`.
 pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -162,6 +168,77 @@ pub fn apply_control_theme(hwnd: HWND, dark: bool) {
     }
 }
 
+/// Values `SetPreferredAppMode` accepts.  The setter is undocumented and
+/// older uxtheme builds export it by ordinal only, so the numbers are all
+/// that is available.
+const APP_MODE_DEFAULT: i32 = 0;
+const APP_MODE_FORCE_DARK: i32 = 2;
+
+/// A resolved `uxtheme` entry point, before it is transmuted to its real
+/// signature.
+type ThemeProc = unsafe extern "system" fn() -> isize;
+
+/// The `uxtheme` module, loaded once and deliberately never unloaded: the
+/// entry points stay valid for the whole process and the theme has to be
+/// applied again on every switch.  The address is cached as `usize` because a
+/// handle is not `Send`/`Sync`, and a `OnceLock<HMODULE>` would not compile.
+fn uxtheme() -> Option<HMODULE> {
+    static MODULE: OnceLock<usize> = OnceLock::new();
+    let address = *MODULE.get_or_init(|| unsafe {
+        LoadLibraryW(PCWSTR::from_raw(wide("uxtheme.dll").as_ptr()))
+            .map(|module| module.0 as usize)
+            .unwrap_or(0)
+    });
+    (address != 0).then_some(HMODULE(address as *mut core::ffi::c_void))
+}
+
+/// Resolve one of the undocumented exports by name, falling back to the
+/// ordinal that older Windows 10 builds export it as.
+fn theme_proc(module: HMODULE, name: &CStr, ordinal: usize) -> Option<ThemeProc> {
+    unsafe {
+        GetProcAddress(module, PCSTR::from_raw(name.as_ptr().cast()))
+            .or_else(|| GetProcAddress(module, PCSTR::from_raw(ordinal as *const u8)))
+    }
+}
+
+/// Make the tray popup menu follow the current light/dark preference.
+///
+/// The shell draws menus itself, so `SetWindowTheme` on a control is not
+/// enough: the process has to ask uxtheme for dark menus
+/// (`SetPreferredAppMode`), mark the window that owns the menu as eligible
+/// (`AllowDarkModeForWindow`), and drop the theme state the shell has already
+/// cached (`FlushMenuThemes`) — otherwise a running process keeps the theme
+/// it started with.  All three are undocumented; when any is missing the menu
+/// simply stays light, exactly as before.
+///
+/// Call at startup and again whenever `WM_SETTINGCHANGE` reports
+/// `ImmersiveColorSet`.
+pub fn apply_menu_theme(hwnd: HWND) {
+    let dark = is_dark_mode();
+    let Some(module) = uxtheme() else {
+        return;
+    };
+    unsafe {
+        if let Some(proc) = theme_proc(module, c"SetPreferredAppMode", 135) {
+            let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(proc);
+            set_mode(if dark {
+                APP_MODE_FORCE_DARK
+            } else {
+                APP_MODE_DEFAULT
+            });
+        }
+        if let Some(proc) = theme_proc(module, c"AllowDarkModeForWindow", 133) {
+            let allow: unsafe extern "system" fn(HWND, i32) -> i32 = std::mem::transmute(proc);
+            allow(hwnd, i32::from(dark));
+        }
+        apply_control_theme(hwnd, dark);
+        if let Some(proc) = theme_proc(module, c"FlushMenuThemes", 136) {
+            let flush: unsafe extern "system" fn() = std::mem::transmute(proc);
+            flush();
+        }
+    }
+}
+
 /// The `lParam` string that accompanies `WM_SETTINGCHANGE` when the user
 /// toggles light/dark mode.
 pub fn is_theme_change_message(lparam: isize) -> bool {
@@ -170,6 +247,10 @@ pub fn is_theme_change_message(lparam: isize) -> bool {
     }
     let s = unsafe { PCWSTR::from_raw(lparam as *const u16).to_string() }.unwrap_or_default();
     s == "ImmersiveColorSet"
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn read_dword(subkey: &str, value: &str) -> Option<u32> {
