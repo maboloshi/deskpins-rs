@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
     DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL, FillRect, GetDC,
     GetMonitorInfoW, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PS_SOLID, ReleaseDC, RoundRect,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -28,16 +28,17 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateDialogIndirectParamW, CreateWindowExW, DLGPROC, DLGTEMPLATE,
-    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GWLP_WNDPROC, GetCursorPos, GetDlgCtrlID,
-    GetMessageW, GetParent, GetWindowLongPtrW, IsDialogMessageW, IsWindow, MB_ICONERROR,
-    MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW, PostQuitMessage,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_GETFONT, WM_SETFONT,
-    WNDPROC,
+    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetCursorPos,
+    GetDlgCtrlID, GetMessageW, GetParent, GetWindowLongPtrW, IsDialogMessageW, IsWindow,
+    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
+    PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
+    WM_CLOSE, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_ERASEBKGND, WM_GETFONT,
+    WM_SETFONT, WNDPROC,
 };
 use windows::core::PCWSTR;
 
-use crate::theme::Palette;
+use crate::theme::{self, Brushes, Palette};
 
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
@@ -46,6 +47,8 @@ const DM_GETDEFID: u32 = 0x0400;
 const DC_HASDEFID: u32 = 0x534B;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_CTLCOLORDLG: u32 = 0x0136;
+const WM_CTLCOLORSCROLLBAR: u32 = 0x0137;
 
 /// `DWLP_USER` on 64-bit Windows (value after DWLP_DLGPROC).
 const DWLP_USER: i32 = if std::mem::size_of::<usize>() == 8 {
@@ -341,6 +344,116 @@ pub fn set_font(control: HWND, font: HFONT) {
     if !control.is_invalid() && !font.is_invalid() {
         unsafe {
             SendMessageW(control, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
+        }
+    }
+}
+
+// --- Dialog chrome ---
+
+/// Fonts, brushes and theme state every dialog keeps.
+///
+/// The dialogs follow the same recipe: create the UI fonts for their DPI,
+/// hand the regular one to each control, apply the window and control
+/// themes, and hand out the palette brushes from `WM_CTLCOLOR*`.  That state
+/// lives here so a new dialog starts from the same chrome instead of
+/// copying the steps; the dialog itself keeps its controls and behaviour.
+pub struct DialogHost {
+    pub dlg: HWND,
+    pub dpi: u32,
+    pub font: HFONT,
+    pub bold_font: HFONT,
+    pub brushes: Brushes,
+}
+
+impl DialogHost {
+    pub fn new(dlg: HWND, dpi: u32) -> Self {
+        let dpi = dpi.max(96);
+        Self {
+            dlg,
+            dpi,
+            font: create_ui_font(dpi, false),
+            bold_font: create_ui_font(dpi, true),
+            brushes: Brushes::new(Palette::current()),
+        }
+    }
+
+    /// Bind the host to its dialog and create the fonts for its DPI, before
+    /// any control exists.
+    pub fn attach(&mut self, dlg: HWND, dpi: u32) {
+        self.dlg = dlg;
+        self.set_dpi(dpi, &[]);
+    }
+
+    /// Recreate the fonts at `dpi` and hand the regular one to `controls`.
+    pub fn set_dpi(&mut self, dpi: u32, controls: &[HWND]) {
+        self.dpi = dpi.max(96);
+        let old = (self.font, self.bold_font);
+        self.font = create_ui_font(self.dpi, false);
+        self.bold_font = create_ui_font(self.dpi, true);
+        for control in controls {
+            set_font(*control, self.font);
+        }
+        destroy_font(old.0);
+        destroy_font(old.1);
+    }
+
+    /// Apply the window and control themes and repaint the dialog.
+    pub fn apply_theme(&self, controls: &[HWND]) {
+        theme::apply_window_theme(self.dlg, self.brushes.palette.dark);
+        for control in controls {
+            theme::apply_control_theme(*control, self.brushes.palette.dark);
+            unsafe {
+                let _ = InvalidateRect(*control, None, true);
+            }
+        }
+        unsafe {
+            let _ = InvalidateRect(self.dlg, None, true);
+        }
+    }
+
+    /// Follow a live light/dark switch.
+    pub fn refresh_theme(&mut self, controls: &[HWND]) {
+        self.brushes.recreate(Palette::current());
+        self.apply_theme(controls);
+    }
+
+    /// Paint the text colours of a `WM_CTLCOLOR*` request and return the
+    /// background brush the control should use.
+    pub fn ctl_color(&self, hdc: HDC, background: u32, brush: HBRUSH) -> isize {
+        unsafe {
+            SetTextColor(hdc, COLORREF(self.brushes.palette.text));
+            SetBkColor(hdc, COLORREF(background));
+        }
+        brush.0 as isize
+    }
+
+    /// Fill the dialog background for `WM_ERASEBKGND`.
+    pub fn erase_background(&self, hdc: HDC) -> isize {
+        let mut rect = RECT::default();
+        if unsafe { GetClientRect(self.dlg, &mut rect) }.is_ok() {
+            unsafe { FillRect(hdc, &rect, self.brushes.window()) };
+        }
+        1
+    }
+
+    /// Handle the messages every dialog answers the same way, so its window
+    /// procedure only has to deal with what is specific to it.
+    pub fn handle(&self, msg: u32, wparam: WPARAM, _lparam: LPARAM) -> Option<isize> {
+        let hdc = HDC(wparam.0 as *mut c_void);
+        match msg {
+            WM_CTLCOLORDLG => {
+                Some(self.ctl_color(hdc, self.brushes.palette.window_bg, self.brushes.window()))
+            }
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSCROLLBAR => {
+                Some(self.ctl_color(hdc, self.brushes.palette.control_bg, self.brushes.control()))
+            }
+            WM_ERASEBKGND => Some(self.erase_background(hdc)),
+            WM_CLOSE => {
+                close(self.dlg);
+                Some(0)
+            }
+            WM_DESTROY => Some(0),
+            _ => None,
         }
     }
 }

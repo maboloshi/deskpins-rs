@@ -8,8 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreatePen, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
     DeleteObject, DrawFocusRect, DrawTextW, EndPaint, FillRect, GetDC, GetTextMetricsW,
     GetWindowDC, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
-    PS_SOLID, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TEXTMETRICW,
-    TRANSPARENT,
+    PS_SOLID, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
@@ -31,17 +30,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt, GetParent, GetWindowLongPtrW,
     GetWindowRect, HTCLIENT, HWND_BOTTOM, HWND_TOP, NCCALCSIZE_PARAMS, SW_SHOW, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetDlgItemInt,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
-    WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST,
-    WM_NCPAINT, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE, WS_EX_CLIENTEDGE,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC,
+    WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETFONT,
+    WM_SETTINGCHANGE, WS_EX_CLIENTEDGE,
 };
 use windows::core::PCWSTR;
 
 use crate::config::{Config, HotkeyDef};
-use crate::dialog::{self, ChildSpec, DialogTemplate, IDCANCEL};
+use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
 use crate::lang;
-use crate::theme::{self, Brushes, Palette};
+use crate::theme::{self, Palette};
 
 const CLIENT_W: i32 = 420;
 const CLIENT_H: i32 = 330;
@@ -84,8 +83,6 @@ const IDC_LANG_COMBO: i32 = 141;
 const IDC_LANG_NOTE: i32 = 142;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const WM_CTLCOLORDLG: u32 = 0x0136;
-const WM_CTLCOLORSCROLLBAR: u32 = 0x0137;
 const DM_SETDEFID: u32 = 0x0402;
 
 #[derive(Default)]
@@ -137,14 +134,11 @@ struct Controls {
 }
 
 struct OptionsState {
-    dlg: HWND,
+    host: DialogHost,
     cfg: Config,
     result: Option<Config>,
-    dpi: u32,
-    font: HFONT,
     combo_font: HFONT,
     icon_font: HFONT,
-    brushes: Brushes,
     swatch_brush: HBRUSH,
     controls: Controls,
     page: i32,
@@ -153,14 +147,11 @@ struct OptionsState {
 impl OptionsState {
     fn new(cfg: Config) -> Self {
         Self {
-            dlg: HWND::default(),
+            host: DialogHost::new(HWND::default(), 96),
             cfg,
             result: None,
-            dpi: 96,
-            font: HFONT::default(),
             combo_font: HFONT::default(),
             icon_font: HFONT::default(),
-            brushes: Brushes::new(Palette::current()),
             swatch_brush: HBRUSH::default(),
             controls: Controls::default(),
             page: 0,
@@ -168,26 +159,22 @@ impl OptionsState {
     }
 
     fn set_dpi(&mut self, dpi: u32) {
-        if dpi == self.dpi && !self.font.is_invalid() {
+        if dpi == self.host.dpi && !self.host.font.is_invalid() {
             return;
         }
-        self.dpi = dpi.max(96);
-        let old = (self.font, self.combo_font, self.icon_font);
-        self.font = dialog::create_ui_font(self.dpi, false);
-        self.combo_font = dialog::create_combo_font(self.dpi);
-        self.icon_font = dialog::create_icon_font(self.dpi);
-        for control in self.all_controls() {
-            dialog::set_font(control, self.font);
-        }
+        let controls = self.all_controls();
+        self.host.set_dpi(dpi, &controls);
+        let old = (self.combo_font, self.icon_font);
+        self.combo_font = dialog::create_combo_font(self.host.dpi);
+        self.icon_font = dialog::create_icon_font(self.host.dpi);
         for combo in [self.controls.lang_combo, self.controls.size_combo] {
             dialog::set_font(combo, self.combo_font);
         }
         for edit in [self.controls.track_edit, self.controls.autopin_delay_edit] {
-            unsafe { apply_edit_margins(edit, self.dpi) };
+            unsafe { apply_edit_margins(edit, self.host.dpi) };
         }
         dialog::destroy_font(old.0);
         dialog::destroy_font(old.1);
-        dialog::destroy_font(old.2);
     }
 
     fn all_controls(&self) -> Vec<HWND> {
@@ -201,9 +188,9 @@ impl OptionsState {
     }
 
     fn create_controls(&mut self) {
-        let dlg = self.dlg;
-        let font = self.font;
-        let dpi = self.dpi;
+        let dlg = self.host.dlg;
+        let font = self.host.font;
+        let dpi = self.host.dpi;
         let mut c = Controls::default();
 
         let mk = |class: PCWSTR,
@@ -721,7 +708,7 @@ impl OptionsState {
     }
 
     fn load_values(&self) {
-        let dlg = self.dlg;
+        let dlg = self.host.dlg;
         unsafe {
             let _ = SetDlgItemInt(dlg, IDC_TRACK_EDIT, self.cfg.track_rate, false);
             SendMessageW(
@@ -773,7 +760,7 @@ impl OptionsState {
     }
 
     fn apply_texts(&self) {
-        dialog::set_text(self.dlg, &lang::get("options_title"));
+        dialog::set_text(self.host.dlg, &lang::get("options_title"));
 
         dialog::set_text(self.controls.color_label, &lang::get("opt_pin_color"));
         // The colour button stays accelerator-free; its label and the Tab
@@ -856,28 +843,22 @@ impl OptionsState {
     }
 
     fn apply_theme(&self) {
-        let palette = self.brushes.palette;
-        theme::apply_window_theme(self.dlg, palette.dark);
-        for control in self.all_controls() {
-            // The themed combo box always paints a light field; fall back to
-            // the classic control so WM_CTLCOLOR brushes can darken it.
-            if control == self.controls.lang_combo || control == self.controls.size_combo {
-                theme::apply_control_theme(control, false);
-            } else {
-                theme::apply_control_theme(control, palette.dark);
-            }
+        let controls = self.all_controls();
+        self.host.apply_theme(&controls);
+        // The themed combo box always paints a light field; fall back to
+        // the classic control so WM_CTLCOLOR brushes can darken it.
+        for combo in [self.controls.lang_combo, self.controls.size_combo] {
+            theme::apply_control_theme(combo, false);
             unsafe {
-                let _ = InvalidateRect(control, None, true);
+                let _ = InvalidateRect(combo, None, true);
             }
         }
-        dialog_invalidate(self.dlg);
     }
 
     fn refresh_theme(&mut self) {
-        self.brushes.recreate(Palette::current());
+        self.host.brushes.recreate(Palette::current());
         self.recreate_swatch();
         self.apply_theme();
-        dialog_invalidate(self.dlg);
     }
 
     fn recreate_swatch(&mut self) {
@@ -918,7 +899,7 @@ impl OptionsState {
     }
 
     fn layout(&self) {
-        let d = self.dpi;
+        let d = self.host.dpi;
         let s = |v: i32| dialog::scale(v, d);
         let p = |control: HWND, x: i32, y: i32, w: i32, h: i32| {
             dialog::place(control, s(x), s(y), s(w), s(h));
@@ -1006,15 +987,15 @@ impl OptionsState {
         if !ok || rect.right <= 0 {
             return;
         }
-        let width = rect.right + dialog::scale(8, self.dpi);
+        let width = rect.right + dialog::scale(8, self.host.dpi);
         unsafe {
             let _ = SetWindowPos(
                 tab,
                 HWND_TOP,
-                dialog::scale(10, self.dpi),
-                dialog::scale(10, self.dpi),
+                dialog::scale(10, self.host.dpi),
+                dialog::scale(10, self.host.dpi),
                 width,
-                dialog::scale(238, self.dpi),
+                dialog::scale(238, self.host.dpi),
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
@@ -1027,14 +1008,16 @@ impl OptionsState {
                 true
             }
             IDCANCEL => {
-                dialog::close(self.dlg);
+                dialog::close(self.host.dlg);
                 true
             }
             IDC_CHANGE_COLOR => {
-                if let Some(bgr) = pick_color(self.dlg, self.cfg.pin_color) {
+                if let Some(bgr) = pick_color(self.host.dlg, self.cfg.pin_color) {
                     self.cfg.pin_color = bgr;
                     self.recreate_swatch();
-                    dialog_invalidate(self.controls.swatch);
+                    unsafe {
+                        let _ = InvalidateRect(self.controls.swatch, None, true);
+                    }
                 }
                 true
             }
@@ -1045,7 +1028,7 @@ impl OptionsState {
     fn draw_tab_item(&self, item: &DRAWITEMSTRUCT) {
         let index = item.itemID as i32;
         if !(0..4).contains(&index) {
-            dialog::fill_solid(item.hDC, &item.rcItem, self.brushes.palette.window_bg);
+            dialog::fill_solid(item.hDC, &item.rcItem, self.host.brushes.palette.window_bg);
             return;
         }
         let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
@@ -1071,8 +1054,8 @@ impl OptionsState {
         selected: bool,
         focused: bool,
     ) {
-        let palette = self.brushes.palette;
-        let dpi = self.dpi;
+        let palette = self.host.brushes.palette;
+        let dpi = self.host.dpi;
         let _font = dialog::ControlFont::select(tab, hdc);
         let background = if selected {
             palette.window_bg
@@ -1133,9 +1116,9 @@ impl OptionsState {
     }
 
     fn commit(&mut self) {
-        let rate = unsafe { GetDlgItemInt(self.dlg, IDC_TRACK_EDIT, None, false) };
+        let rate = unsafe { GetDlgItemInt(self.host.dlg, IDC_TRACK_EDIT, None, false) };
         if !(5..=1000).contains(&rate) {
-            dialog::message_box(self.dlg, &lang::get("err_track_rate"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_track_rate"), true);
             unsafe {
                 let _ = SetFocus(self.controls.track_edit);
             }
@@ -1148,13 +1131,13 @@ impl OptionsState {
             .iter()
             .any(|hotkey| hotkey.vk != 0 && hotkey.modifiers == 0)
         {
-            dialog::message_box(self.dlg, &lang::get("err_hotkey_format"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_hotkey_format"), true);
             return;
         }
         if enter.vk != 0 && enter == toggle {
             // The second RegisterHotKey for the same combination always fails,
             // so one of the two actions would silently stop working.
-            dialog::message_box(self.dlg, &lang::get("err_hotkey_duplicate"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_hotkey_duplicate"), true);
             unsafe {
                 let _ = SetFocus(self.controls.hk_toggle);
             }
@@ -1174,8 +1157,9 @@ impl OptionsState {
         cfg.autopin_enabled = checked(self.controls.autopin_enable);
         // The delay only matters while Auto-Pin is on, and the spin control
         // already limits the field; clamp the typed value to the same range.
-        cfg.autopin_delay = unsafe { GetDlgItemInt(self.dlg, IDC_AUTOPIN_DELAY_EDIT, None, false) }
-            .clamp(10, 30000);
+        cfg.autopin_delay =
+            unsafe { GetDlgItemInt(self.host.dlg, IDC_AUTOPIN_DELAY_EDIT, None, false) }
+                .clamp(10, 30000);
         cfg.hotkey_enter_pin = enter;
         cfg.hotkey_toggle_pin = toggle;
         let selected = unsafe {
@@ -1188,19 +1172,19 @@ impl OptionsState {
         // saving a flag that is not in the registry.
         let startup_changed = startup != is_startup();
         if startup_changed && !set_startup(startup) {
-            dialog::message_box(self.dlg, &lang::get("err_startup"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_startup"), true);
             return;
         }
         if cfg.save().is_err() {
             if startup_changed {
                 let _ = set_startup(!startup);
             }
-            dialog::message_box(self.dlg, &lang::get("err_save_config"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_save_config"), true);
             return;
         }
 
         self.result = Some(cfg);
-        dialog::close(self.dlg);
+        dialog::close(self.host.dlg);
     }
 }
 
@@ -1211,7 +1195,6 @@ impl Drop for OptionsState {
                 let _ = DeleteObject(self.swatch_brush);
             }
         }
-        dialog::destroy_font(self.font);
         dialog::destroy_font(self.combo_font);
         dialog::destroy_font(self.icon_font);
     }
@@ -1247,7 +1230,6 @@ pub fn show(parent: HWND, cfg: &Config) -> Option<Config> {
 
     unsafe {
         let state = &mut *state_ptr;
-        state.dlg = dlg;
         let dpi = GetDpiForWindow(dlg).max(96);
         state.set_dpi(dpi);
         state.layout();
@@ -1268,12 +1250,6 @@ pub fn show(parent: HWND, cfg: &Config) -> Option<Config> {
     result
 }
 
-fn dialog_invalidate(hwnd: HWND) {
-    unsafe {
-        let _ = InvalidateRect(hwnd, None, true);
-    }
-}
-
 // --- Window procedure ---
 
 unsafe extern "system" fn options_proc(
@@ -1289,11 +1265,9 @@ unsafe extern "system" fn options_proc(
         }
         dialog::set_state(dlg, state as *mut c_void);
         let state = &mut *state;
-        state.dlg = dlg;
-        state.dpi = GetDpiForWindow(dlg).max(96);
-        state.font = dialog::create_ui_font(state.dpi, false);
-        state.combo_font = dialog::create_combo_font(state.dpi);
-        state.icon_font = dialog::create_icon_font(state.dpi);
+        state.host.attach(dlg, GetDpiForWindow(dlg).max(96));
+        state.combo_font = dialog::create_combo_font(state.host.dpi);
+        state.icon_font = dialog::create_icon_font(state.host.dpi);
         state.recreate_swatch();
         state.create_controls();
         state.layout();
@@ -1305,6 +1279,10 @@ unsafe extern "system" fn options_proc(
         return 0;
     }
     let state = &mut *ptr;
+
+    if let Some(result) = state.host.handle(msg, wparam, lparam) {
+        return result;
+    }
 
     match msg {
         WM_COMMAND => {
@@ -1332,7 +1310,7 @@ unsafe extern "system" fn options_proc(
                         &item.rcItem,
                         &text,
                         item.itemState.0,
-                        &state.brushes.palette,
+                        &state.host.brushes.palette,
                     );
                 }
                 _ => {}
@@ -1355,58 +1333,34 @@ unsafe extern "system" fn options_proc(
         WM_CTLCOLORSTATIC => {
             let hdc = HDC(wparam.0 as *mut c_void);
             let control = HWND(lparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
-            SetBkColor(hdc, COLORREF(palette.window_bg));
+            let palette = state.host.brushes.palette;
             if control == state.controls.swatch {
-                SetBkColor(hdc, COLORREF(state.cfg.pin_color));
-                return state.swatch_brush.0 as isize;
+                state
+                    .host
+                    .ctl_color(hdc, state.cfg.pin_color, state.swatch_brush)
+            } else {
+                state
+                    .host
+                    .ctl_color(hdc, palette.window_bg, state.host.brushes.window())
             }
-            state.brushes.window().0 as isize
-        }
-        WM_CTLCOLORDLG => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
-            SetBkColor(hdc, COLORREF(palette.window_bg));
-            state.brushes.window().0 as isize
         }
         WM_CTLCOLORBTN => {
             let hdc = HDC(wparam.0 as *mut c_void);
             let control = HWND(lparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
+            let palette = state.host.brushes.palette;
             let is_push = control == state.controls.ok
                 || control == state.controls.cancel
                 || control == state.controls.change_color;
             if is_push {
-                SetBkColor(hdc, COLORREF(palette.button_bg));
-                state.brushes.button().0 as isize
+                state
+                    .host
+                    .ctl_color(hdc, palette.button_bg, state.host.brushes.button())
             } else {
-                SetBkColor(hdc, COLORREF(palette.window_bg));
-                state.brushes.window().0 as isize
+                state
+                    .host
+                    .ctl_color(hdc, palette.window_bg, state.host.brushes.window())
             }
         }
-        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSCROLLBAR => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
-            SetBkColor(hdc, COLORREF(palette.control_bg));
-            state.brushes.control().0 as isize
-        }
-        WM_ERASEBKGND => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            let mut rect = RECT::default();
-            if GetClientRect(dlg, &mut rect).is_ok() {
-                FillRect(hdc, &rect, state.brushes.window());
-            }
-            1
-        }
-        WM_CLOSE => {
-            dialog::close(dlg);
-            0
-        }
-        WM_DESTROY => 0,
         _ => 0,
     }
 }
@@ -1669,7 +1623,7 @@ unsafe extern "system" fn tab_paint_proc(
                 let hdc = HDC(wparam.0 as *mut c_void);
                 let mut rect = RECT::default();
                 if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
-                    unsafe { FillRect(hdc, &rect, state.brushes.window()) };
+                    unsafe { FillRect(hdc, &rect, state.host.brushes.window()) };
                 }
             }
             LRESULT(1)
@@ -1702,7 +1656,7 @@ fn paint_tab_to(hwnd: HWND, hdc: HDC, state: &OptionsState) {
     if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
         return;
     }
-    dialog::fill_solid(hdc, &client, state.brushes.palette.window_bg);
+    dialog::fill_solid(hdc, &client, state.host.brushes.palette.window_bg);
 
     let current = unsafe { SendMessageW(hwnd, TCM_GETCURSEL, WPARAM(0), LPARAM(0)) }.0 as i32;
     let focused = unsafe { GetFocus() } == hwnd;
@@ -1771,8 +1725,8 @@ unsafe fn paint_groupbox(hwnd: HWND) {
     let Some(state) = options_state(hwnd) else {
         return;
     };
-    let palette = state.brushes.palette;
-    let dpi = state.dpi;
+    let palette = state.host.brushes.palette;
+    let dpi = state.host.dpi;
     let mut paint = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
     let _font = dialog::ControlFont::select(hwnd, hdc);
@@ -1891,7 +1845,7 @@ unsafe fn install_edit_paint(hwnd: HWND) {
         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
     );
     if let Some(state) = options_state(hwnd) {
-        apply_edit_margins(hwnd, state.dpi);
+        apply_edit_margins(hwnd, state.host.dpi);
     }
 }
 
@@ -2037,9 +1991,9 @@ unsafe fn paint_edit_frame(hwnd: HWND) {
         return;
     }
     let color = if unsafe { GetFocus() } == hwnd {
-        state.brushes.palette.accent
+        state.host.brushes.palette.accent
     } else {
-        state.brushes.palette.border
+        state.host.brushes.palette.border
     };
     let inset = ((window.bottom - client.bottom) / 2).max(0);
     for strip in [
@@ -2056,7 +2010,7 @@ unsafe fn paint_edit_frame(hwnd: HWND) {
             bottom: window.bottom,
         },
     ] {
-        dialog::fill_solid(hdc, &strip, state.brushes.palette.control_bg);
+        dialog::fill_solid(hdc, &strip, state.host.brushes.palette.control_bg);
     }
     outline_rect(hdc, &window, color);
     let _ = unsafe { ReleaseDC(hwnd, hdc) };
@@ -2109,7 +2063,7 @@ unsafe extern "system" fn updown_paint_proc(
                 let hdc = HDC(wparam.0 as *mut c_void);
                 let mut rect = RECT::default();
                 if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
-                    unsafe { FillRect(hdc, &rect, state.brushes.control()) };
+                    unsafe { FillRect(hdc, &rect, state.host.brushes.control()) };
                 }
             }
             LRESULT(1)
@@ -2126,8 +2080,8 @@ unsafe fn paint_updown(hwnd: HWND) {
     let Some(state) = options_state(hwnd) else {
         return;
     };
-    let palette = state.brushes.palette;
-    let dpi = state.dpi;
+    let palette = state.host.brushes.palette;
+    let dpi = state.host.dpi;
     let mut paint = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
     let mut rect = RECT::default();
@@ -2196,8 +2150,8 @@ fn draw_arrow(hdc: HDC, state: &OptionsState, rect: &RECT, up: bool, color: u32)
             hdc,
             (rect.left + rect.right) / 2,
             (rect.top + rect.bottom) / 2,
-            dialog::scale(3, state.dpi).max(2),
-            dialog::scale(2, state.dpi).max(1),
+            dialog::scale(3, state.host.dpi).max(2),
+            dialog::scale(2, state.host.dpi).max(1),
             up,
             color,
         );
@@ -2294,7 +2248,7 @@ unsafe extern "system" fn hotkey_paint_proc(
                 let hdc = HDC(wparam.0 as *mut c_void);
                 let mut rect = RECT::default();
                 if GetClientRect(hwnd, &mut rect).is_ok() {
-                    FillRect(hdc, &rect, state.brushes.control());
+                    FillRect(hdc, &rect, state.host.brushes.control());
                 }
             }
             LRESULT(1)
@@ -2321,13 +2275,13 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     let _font = dialog::ControlFont::select(hwnd, hdc);
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
-    FillRect(hdc, &rect, state.brushes.control());
+    FillRect(hdc, &rect, state.host.brushes.control());
 
     let focused = GetFocus() == hwnd;
     let border = if focused {
-        state.brushes.palette.accent
+        state.host.brushes.palette.accent
     } else {
-        state.brushes.palette.border
+        state.host.brushes.palette.border
     };
     let mut line = rect;
     line.bottom = line.top + 1;
@@ -2353,9 +2307,9 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     let mut text_wide = dialog::wide(&text);
     let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = rect;
-    text_rect.left += dialog::scale(5, state.dpi);
-    text_rect.right -= dialog::scale(2, state.dpi);
-    SetTextColor(hdc, COLORREF(state.brushes.palette.text));
+    text_rect.left += dialog::scale(5, state.host.dpi);
+    text_rect.right -= dialog::scale(2, state.host.dpi);
+    SetTextColor(hdc, COLORREF(state.host.brushes.palette.text));
     SetBkMode(hdc, TRANSPARENT);
     let _ = DrawTextW(
         hdc,
@@ -2471,7 +2425,9 @@ unsafe fn apply_combo_list_font(combo: HWND) {
             LPARAM(1),
         );
     }
-    let dpi = options_state(combo).map(|state| state.dpi).unwrap_or(96);
+    let dpi = options_state(combo)
+        .map(|state| state.host.dpi)
+        .unwrap_or(96);
     let item_height = dialog::scale(20, dpi);
     unsafe {
         SendMessageW(
@@ -2502,7 +2458,7 @@ unsafe extern "system" fn combo_paint_proc(
                 let hdc = HDC(wparam.0 as *mut c_void);
                 let mut rect = RECT::default();
                 if GetClientRect(hwnd, &mut rect).is_ok() {
-                    FillRect(hdc, &rect, state.brushes.control());
+                    FillRect(hdc, &rect, state.host.brushes.control());
                 }
             }
             LRESULT(1)
@@ -2529,8 +2485,8 @@ unsafe fn paint_combo(hwnd: HWND) {
     let Some(state) = options_state(hwnd) else {
         return;
     };
-    let palette = state.brushes.palette;
-    let dpi = state.dpi;
+    let palette = state.host.brushes.palette;
+    let dpi = state.host.dpi;
     let mut paint = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut paint);
     let mut rect = RECT::default();

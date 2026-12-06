@@ -2,26 +2,23 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    FillRect, HDC, HFONT, InvalidateRect, SetBkColor, SetTextColor,
-};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::HDC;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{NM_CLICK, NM_RETURN, NMHDR};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetClientRect, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, STM_SETICON,
-    SW_SHOW, SW_SHOWNORMAL, SendMessageW, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_INITDIALOG,
-    WM_NOTIFY, WM_SETTINGCHANGE,
+    DestroyIcon, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, STM_SETICON, SW_SHOW,
+    SW_SHOWNORMAL, SendMessageW, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC,
+    WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY, WM_SETTINGCHANGE,
 };
 use windows::core::{PCWSTR, w as wstr};
 
-use crate::dialog::{self, ChildSpec, DialogTemplate, IDCANCEL};
+use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
 use crate::lang;
-use crate::theme::{self, Brushes, Palette};
+use crate::theme;
 use crate::win32_raw::MAKEINTRESOURCEW;
 
 const CLIENT_W: i32 = 380;
@@ -50,12 +47,8 @@ struct Controls {
 }
 
 struct AboutState {
-    dlg: HWND,
+    host: DialogHost,
     icon: HICON,
-    dpi: u32,
-    font: HFONT,
-    bold_font: HFONT,
-    brushes: Brushes,
     controls: Controls,
     pin_count: usize,
     link: String,
@@ -64,12 +57,8 @@ struct AboutState {
 impl AboutState {
     fn new(pin_count: usize) -> Self {
         Self {
-            dlg: HWND::default(),
+            host: DialogHost::new(HWND::default(), 96),
             icon: HICON::default(),
-            dpi: 96,
-            font: HFONT::default(),
-            bold_font: HFONT::default(),
-            brushes: Brushes::new(Palette::current()),
             controls: Controls::default(),
             pin_count,
             link: lang::get("about_links"),
@@ -77,20 +66,12 @@ impl AboutState {
     }
 
     fn set_dpi(&mut self, dpi: u32) {
-        if dpi == self.dpi && !self.font.is_invalid() {
+        if dpi == self.host.dpi && !self.host.font.is_invalid() {
             return;
         }
-        self.dpi = dpi.max(96);
-        let old_font = self.font;
-        let old_bold = self.bold_font;
-        self.font = dialog::create_ui_font(self.dpi, false);
-        self.bold_font = dialog::create_ui_font(self.dpi, true);
-        for control in self.all_controls() {
-            dialog::set_font(control, self.font);
-        }
-        dialog::set_font(self.controls.app_name, self.bold_font);
-        dialog::destroy_font(old_font);
-        dialog::destroy_font(old_bold);
+        let controls = self.all_controls();
+        self.host.set_dpi(dpi, &controls);
+        dialog::set_font(self.controls.app_name, self.host.bold_font);
         self.reload_icon();
     }
 
@@ -109,9 +90,9 @@ impl AboutState {
     }
 
     fn create_controls(&mut self) {
-        let dlg = self.dlg;
-        let font = self.font;
-        let dpi = self.dpi;
+        let dlg = self.host.dlg;
+        let font = self.host.font;
+        let dpi = self.host.dpi;
         let mut c = Controls::default();
 
         let mk = |class: PCWSTR,
@@ -176,11 +157,11 @@ impl AboutState {
         }
 
         self.controls = c;
-        dialog::set_font(self.controls.app_name, self.bold_font);
+        dialog::set_font(self.controls.app_name, self.host.bold_font);
     }
 
     fn apply_texts(&self) {
-        dialog::set_text(self.dlg, &lang::get("about_title"));
+        dialog::set_text(self.host.dlg, &lang::get("about_title"));
         dialog::set_text(self.controls.app_name, &lang::get("app_name"));
         dialog::set_text(
             self.controls.version,
@@ -203,29 +184,18 @@ impl AboutState {
     }
 
     fn apply_theme(&self) {
-        let palette = self.brushes.palette;
-        theme::apply_window_theme(self.dlg, palette.dark);
-        for control in self.all_controls() {
-            theme::apply_control_theme(control, palette.dark);
-        }
-        unsafe {
-            let _ = InvalidateRect(self.dlg, None, true);
-            // Owner-drawn and themed children only repaint when asked: a
-            // WM_SETTINGCHANGE switch would otherwise leave them stale.
-            for control in self.all_controls() {
-                let _ = InvalidateRect(control, None, true);
-            }
-        }
+        let controls = self.all_controls();
+        self.host.apply_theme(&controls);
     }
 
     fn refresh_theme(&mut self) {
-        self.brushes.recreate(Palette::current());
-        self.apply_theme();
+        let controls = self.all_controls();
+        self.host.refresh_theme(&controls);
     }
 
     fn reload_icon(&mut self) {
         let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
-        let size = dialog::scale(48, self.dpi);
+        let size = dialog::scale(48, self.host.dpi);
         let loaded = unsafe {
             LoadImageW(
                 instance,
@@ -258,7 +228,7 @@ impl AboutState {
     }
 
     fn layout(&self) {
-        let d = self.dpi;
+        let d = self.host.dpi;
         let s = |v: i32| dialog::scale(v, d);
         let p = |control: HWND, x: i32, y: i32, w: i32, h: i32| {
             dialog::place(control, s(x), s(y), s(w), s(h));
@@ -277,7 +247,7 @@ impl AboutState {
         let url = dialog::wide(&self.link);
         let result = unsafe {
             ShellExecuteW(
-                self.dlg,
+                self.host.dlg,
                 wstr!("open"),
                 PCWSTR::from_raw(url.as_ptr()),
                 PCWSTR::null(),
@@ -287,7 +257,7 @@ impl AboutState {
         };
         // ShellExecuteW reports failure with a value of 32 or less.
         if result.0 as isize <= 32 {
-            dialog::message_box(self.dlg, &lang::get("err_open_link"), true);
+            dialog::message_box(self.host.dlg, &lang::get("err_open_link"), true);
         }
     }
 }
@@ -299,8 +269,6 @@ impl Drop for AboutState {
                 let _ = DestroyIcon(self.icon);
             }
         }
-        dialog::destroy_font(self.font);
-        dialog::destroy_font(self.bold_font);
     }
 }
 
@@ -332,7 +300,6 @@ pub fn show(parent: HWND, pin_count: usize) {
 
     unsafe {
         let state = &mut *state_ptr;
-        state.dlg = dlg;
         let dpi = GetDpiForWindow(dlg).max(96);
         state.set_dpi(dpi);
         state.layout();
@@ -356,10 +323,7 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
         }
         dialog::set_state(dlg, state as *mut c_void);
         let state = &mut *state;
-        state.dlg = dlg;
-        state.dpi = GetDpiForWindow(dlg).max(96);
-        state.font = dialog::create_ui_font(state.dpi, false);
-        state.bold_font = dialog::create_ui_font(state.dpi, true);
+        state.host.attach(dlg, GetDpiForWindow(dlg).max(96));
         state.create_controls();
         state.apply_texts();
         state.reload_icon();
@@ -373,6 +337,10 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
         return 0;
     }
     let state = &mut *ptr;
+
+    if let Some(result) = state.host.handle(msg, wparam, lparam) {
+        return result;
+    }
 
     match msg {
         WM_COMMAND => {
@@ -399,7 +367,7 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
                     &item.rcItem,
                     &text,
                     item.itemState.0,
-                    &state.brushes.palette,
+                    &state.host.brushes.palette,
                 );
             }
             1
@@ -419,31 +387,20 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
         }
         WM_CTLCOLORSTATIC => {
             let hdc = HDC(wparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
-            SetBkColor(hdc, COLORREF(palette.window_bg));
-            state.brushes.window().0 as isize
+            state.host.ctl_color(
+                hdc,
+                state.host.brushes.palette.window_bg,
+                state.host.brushes.window(),
+            )
         }
         WM_CTLCOLORBTN => {
             let hdc = HDC(wparam.0 as *mut c_void);
-            let palette = state.brushes.palette;
-            SetTextColor(hdc, COLORREF(palette.text));
-            SetBkColor(hdc, COLORREF(palette.button_bg));
-            state.brushes.button().0 as isize
+            state.host.ctl_color(
+                hdc,
+                state.host.brushes.palette.button_bg,
+                state.host.brushes.button(),
+            )
         }
-        WM_ERASEBKGND => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            let mut rect = RECT::default();
-            if GetClientRect(dlg, &mut rect).is_ok() {
-                FillRect(hdc, &rect, state.brushes.window());
-            }
-            1
-        }
-        WM_CLOSE => {
-            dialog::close(dlg);
-            0
-        }
-        WM_DESTROY => 0,
         _ => 0,
     }
 }

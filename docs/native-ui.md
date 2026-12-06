@@ -118,6 +118,12 @@ Interactive controls carry `&` accelerators.  Chinese strings use the
 customary `(&X)` suffix (for example `确定(&O)`), so the mnemonics stay
 reachable from a Latin keyboard.
 
+The chrome both dialogs would otherwise repeat — creating the UI fonts for
+the dialog DPI, handing them to every control, applying the window and
+control themes, recreating the brushes on a live theme switch, and answering
+`WM_ERASEBKGND`/`WM_CTLCOLORDLG`/`WM_CLOSE` — lives in `dialog::DialogHost`.
+A new dialog keeps its own controls and messages and shares the rest.
+
 `Options` (`src/options.rs`) is a tabbed dialog with four pages:
 
 - **Pins**: pin colour (with the system colour picker), pin size (small /
