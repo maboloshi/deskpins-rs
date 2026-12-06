@@ -21,6 +21,7 @@ mod pin;
 mod rule_edit;
 mod theme;
 mod tray;
+mod util;
 mod win32_raw;
 
 fn main() {

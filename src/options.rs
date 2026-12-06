@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreatePen, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
     DeleteObject, DrawFocusRect, DrawTextW, EndPaint, FillRect, GetDC, GetTextMetricsW,
     GetWindowDC, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
-    PS_SOLID, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    PS_SOLID, ReleaseDC, SelectObject, TEXTMETRICW,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::config::{AutoPinRule, Config, HotkeyDef};
-use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
+use crate::dialog::{self, DialogHost, DialogTemplate, IDCANCEL};
 use crate::lang;
 use crate::rule_edit;
 use crate::theme::{self, Palette};
@@ -211,38 +211,14 @@ impl OptionsState {
         let dpi = self.host.dpi;
         let mut c = Controls::default();
 
-        let mk = |class: PCWSTR,
-                  text: &str,
-                  style: u32,
-                  id: i32,
-                  x: i32,
-                  y: i32,
-                  w: i32,
-                  h: i32|
-         -> HWND {
-            dialog::create_child(
-                dlg,
-                &ChildSpec {
-                    class,
-                    text: text.to_string(),
-                    style,
-                    ex_style: 0,
-                    id,
-                    x: dialog::scale(x, dpi),
-                    y: dialog::scale(y, dpi),
-                    width: dialog::scale(w, dpi),
-                    height: dialog::scale(h, dpi),
-                },
-                font,
-            )
-        };
+        let children = dialog::Children::new(dlg, font, dpi);
 
         let group = windows::core::w!("BUTTON");
         let label = windows::core::w!("STATIC");
         let button = windows::core::w!("BUTTON");
         let edit = windows::core::w!("EDIT");
 
-        c.tab = mk(
+        c.tab = children.create(
             windows::core::w!("SysTabControl32"),
             "",
             dialog::WS_TABSTOP
@@ -250,126 +226,108 @@ impl OptionsState {
                 | dialog::TCS_OWNERDRAWFIXED
                 | dialog::TCS_FIXEDWIDTH,
             IDC_TAB,
-            10,
-            10,
-            400,
-            270,
+            (10, 10, 400, 270),
         );
-        c.panel = mk(
+        c.panel = children.create(
             label,
             " ",
             dialog::SS_LEFT | dialog::WS_CLIPSIBLINGS,
             IDC_PAGE_PANEL,
-            11,
-            38,
-            398,
-            241,
+            (11, 38, 398, 241),
         );
 
         // --- Pins page ---
-        c.group_pin = mk(
+        c.group_pin = children.create(
             group,
             "",
             dialog::BS_GROUPBOX,
             IDC_GROUP_PIN,
-            18,
-            44,
-            384,
-            108,
+            (18, 44, 384, 108),
         );
-        c.color_label = mk(label, "", dialog::SS_LEFT, IDC_COLOR_LABEL, 28, 62, 104, 22);
-        c.swatch = mk(
+        c.color_label = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_COLOR_LABEL,
+            (28, 62, 104, 22),
+        );
+        c.swatch = children.create(
             label,
             "",
             dialog::SS_SUNKEN,
             IDC_COLOR_SWATCH,
-            136,
-            60,
-            46,
-            22,
+            (136, 60, 46, 22),
         );
-        c.change_color = mk(
+        c.change_color = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_CHANGE_COLOR,
-            192,
-            59,
-            102,
-            24,
+            (192, 59, 102, 24),
         );
-        c.track_label = mk(label, "", dialog::SS_LEFT, IDC_TRACK_LABEL, 28, 92, 100, 22);
-        c.track_edit = mk(
+        c.track_label = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_TRACK_LABEL,
+            (28, 92, 100, 22),
+        );
+        c.track_edit = children.create(
             edit,
             "",
             dialog::WS_TABSTOP | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
             IDC_TRACK_EDIT,
-            136,
-            90,
-            58,
-            24,
+            (136, 90, 58, 24),
         );
-        c.track_spin = mk(
+        c.track_spin = children.create(
             windows::core::w!("msctls_updown32"),
             "",
             dialog::UDS_SETBUDDYINT | dialog::UDS_ARROWKEYS,
             IDC_TRACK_SPIN,
-            194,
-            90,
-            20,
-            24,
+            (194, 90, 20, 24),
         );
-        c.track_ms = mk(label, "", dialog::SS_LEFT, IDC_TRACK_MS, 220, 92, 60, 22);
-        c.size_label = mk(label, "", dialog::SS_LEFT, IDC_SIZE_LABEL, 28, 120, 100, 22);
-        c.size_combo = mk(
+        c.track_ms = children.create(label, "", dialog::SS_LEFT, IDC_TRACK_MS, (220, 92, 60, 22));
+        c.size_label = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_SIZE_LABEL,
+            (28, 120, 100, 22),
+        );
+        c.size_combo = children.create(
             windows::core::w!("COMBOBOX"),
             "",
             dialog::WS_TABSTOP | dialog::WS_VSCROLL | dialog::CBS_DROPDOWNLIST,
             IDC_SIZE_COMBO,
-            136,
-            118,
-            120,
-            200,
+            (136, 118, 120, 200),
         );
-        c.group_tray = mk(
+        c.group_tray = children.create(
             group,
             "",
             dialog::BS_GROUPBOX,
             IDC_GROUP_TRAY,
-            18,
-            160,
-            384,
-            56,
+            (18, 160, 384, 56),
         );
-        c.double_click = mk(
+        c.double_click = children.create(
             button,
             "",
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_DOUBLE_CLICK,
-            28,
-            180,
-            364,
-            22,
+            (28, 180, 364, 22),
         );
-        c.group_system = mk(
+        c.group_system = children.create(
             group,
             "",
             dialog::BS_GROUPBOX,
             IDC_GROUP_SYSTEM,
-            18,
-            224,
-            384,
-            48,
+            (18, 224, 384, 48),
         );
-        c.startup = mk(
+        c.startup = children.create(
             button,
             "",
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_STARTUP,
-            28,
-            240,
-            340,
-            22,
+            (28, 240, 340, 22),
         );
 
         c.pins_page = vec![
@@ -390,67 +348,49 @@ impl OptionsState {
         ];
 
         // --- Hotkeys page ---
-        c.hotkeys_enable = mk(
+        c.hotkeys_enable = children.create(
             button,
             "",
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_HOTKEYS_ENABLE,
-            28,
-            46,
-            300,
-            22,
+            (28, 46, 300, 22),
         );
-        c.group_hotkeys = mk(
+        c.group_hotkeys = children.create(
             group,
             "",
             dialog::BS_GROUPBOX,
             IDC_GROUP_HOTKEYS,
-            18,
-            76,
-            384,
-            104,
+            (18, 76, 384, 104),
         );
-        c.hk_enter_label = mk(
+        c.hk_enter_label = children.create(
             label,
             "",
             dialog::SS_LEFT,
             IDC_HK_ENTER_LABEL,
-            28,
-            98,
-            132,
-            22,
+            (28, 98, 132, 22),
         );
-        c.hk_enter = mk(
+        c.hk_enter = children.create(
             HOTKEY_CLASS,
             "",
             dialog::WS_TABSTOP,
             IDC_HK_ENTER,
-            168,
-            96,
-            220,
-            26,
+            (168, 96, 220, 26),
         );
-        c.hk_toggle_label = mk(
+        c.hk_toggle_label = children.create(
             label,
             "",
             dialog::SS_LEFT,
             IDC_HK_TOGGLE_LABEL,
-            28,
-            134,
-            132,
-            22,
+            (28, 134, 132, 22),
         );
-        c.hk_toggle = mk(
+        c.hk_toggle = children.create(
             HOTKEY_CLASS,
             "",
             dialog::WS_TABSTOP,
             IDC_HK_TOGGLE,
-            168,
-            132,
-            220,
-            26,
+            (168, 132, 220, 26),
         );
-        c.hk_hint = mk(label, "", dialog::SS_LEFT, IDC_HK_HINT, 28, 186, 364, 44);
+        c.hk_hint = children.create(label, "", dialog::SS_LEFT, IDC_HK_HINT, (28, 186, 364, 44));
 
         c.hotkeys_page = vec![
             c.hotkeys_enable,
@@ -463,115 +403,82 @@ impl OptionsState {
         ];
 
         // --- Auto-Pin page ---
-        c.autopin_enable = mk(
+        c.autopin_enable = children.create(
             button,
             "",
             dialog::BS_AUTOCHECKBOX | dialog::WS_TABSTOP,
             IDC_AUTOPIN_ENABLE,
-            28,
-            46,
-            360,
-            22,
+            (28, 46, 360, 22),
         );
-        c.autopin_delay_label = mk(
+        c.autopin_delay_label = children.create(
             label,
             "",
             dialog::SS_LEFT,
             IDC_AUTOPIN_DELAY_LABEL,
-            28,
-            74,
-            104,
-            22,
+            (28, 74, 104, 22),
         );
-        c.autopin_delay_edit = mk(
+        c.autopin_delay_edit = children.create(
             edit,
             "",
             dialog::WS_TABSTOP | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
             IDC_AUTOPIN_DELAY_EDIT,
-            136,
-            72,
-            70,
-            24,
+            (136, 72, 70, 24),
         );
-        c.autopin_delay_spin = mk(
+        c.autopin_delay_spin = children.create(
             windows::core::w!("msctls_updown32"),
             "",
             dialog::UDS_SETBUDDYINT | dialog::UDS_ARROWKEYS,
             IDC_AUTOPIN_DELAY_SPIN,
-            206,
-            72,
-            20,
-            24,
+            (206, 72, 20, 24),
         );
-        c.rules_list = mk(
+        c.rules_list = children.create(
             windows::core::w!("SysListView32"),
             "",
             dialog::WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
             IDC_RULE_LIST,
-            28,
-            104,
-            258,
-            118,
+            (28, 104, 258, 118),
         );
-        c.rule_add = mk(
+        c.rule_add = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_RULE_ADD,
-            294,
-            104,
-            76,
-            20,
+            (294, 104, 76, 20),
         );
-        c.rule_edit = mk(
+        c.rule_edit = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_RULE_EDIT,
-            294,
-            126,
-            76,
-            20,
+            (294, 126, 76, 20),
         );
-        c.rule_remove = mk(
+        c.rule_remove = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_RULE_REMOVE,
-            294,
-            148,
-            76,
-            20,
+            (294, 148, 76, 20),
         );
-        c.rule_up = mk(
+        c.rule_up = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_RULE_UP,
-            294,
-            170,
-            76,
-            20,
+            (294, 170, 76, 20),
         );
-        c.rule_down = mk(
+        c.rule_down = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDC_RULE_DOWN,
-            294,
-            192,
-            76,
-            20,
+            (294, 192, 76, 20),
         );
-        c.autopin_hint = mk(
+        c.autopin_hint = children.create(
             label,
             "",
             dialog::SS_LEFT,
             IDC_AUTOPIN_HINT,
-            28,
-            228,
-            364,
-            52,
+            (28, 228, 364, 52),
         );
         c.autopin_page = vec![
             c.autopin_enable,
@@ -588,40 +495,43 @@ impl OptionsState {
         ];
 
         // --- Language page ---
-        c.lang_label = mk(label, "", dialog::SS_LEFT, IDC_LANG_LABEL, 28, 60, 136, 22);
-        c.lang_combo = mk(
+        c.lang_label = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_LANG_LABEL,
+            (28, 60, 136, 22),
+        );
+        c.lang_combo = children.create(
             windows::core::w!("COMBOBOX"),
             "",
             dialog::WS_TABSTOP | dialog::WS_VSCROLL | dialog::CBS_DROPDOWNLIST,
             IDC_LANG_COMBO,
-            168,
-            58,
-            220,
-            200,
+            (168, 58, 220, 200),
         );
-        c.lang_note = mk(label, "", dialog::SS_LEFT, IDC_LANG_NOTE, 28, 104, 364, 44);
+        c.lang_note = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_LANG_NOTE,
+            (28, 104, 364, 44),
+        );
         c.language_page = vec![c.lang_label, c.lang_combo, c.lang_note];
 
         // --- Buttons ---
-        c.ok = mk(
+        c.ok = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             dialog::IDOK,
-            228,
-            292,
-            84,
-            28,
+            (228, 292, 84, 28),
         );
-        c.cancel = mk(
+        c.cancel = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDCANCEL,
-            320,
-            292,
-            84,
-            28,
+            (320, 292, 84, 28),
         );
 
         unsafe {
@@ -1484,14 +1394,13 @@ impl OptionsState {
     ) {
         let palette = self.host.brushes.palette;
         let dpi = self.host.dpi;
-        let _font = dialog::ControlFont::select(tab, hdc);
         let background = if selected {
             palette.window_bg
         } else {
             palette.button_bg
         };
         dialog::fill_solid(hdc, item, background);
-        outline_rect(hdc, item, palette.border);
+        outline_rect(hdc, item, 1, palette.border);
         if selected {
             // Win11-style accent underline on the active tab.
             let width = (item.right - item.left) * 3 / 5;
@@ -1510,36 +1419,30 @@ impl OptionsState {
             lang::get("opt_hotkeys"),
             lang::get("opt_lang"),
         ];
-        let mut text = dialog::wide(&labels[index as usize]);
-        let text_len = text.len().saturating_sub(1);
         let mut rect = *item;
         rect.left += dialog::scale(4, dpi);
         rect.right -= dialog::scale(4, dpi);
-        unsafe {
-            SetTextColor(
-                hdc,
-                COLORREF(if selected {
-                    palette.text
-                } else {
-                    palette.secondary_text
-                }),
-            );
-            SetBkMode(hdc, TRANSPARENT);
-            let _ = DrawTextW(
-                hdc,
-                &mut text[..text_len],
-                &mut rect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-            if focused {
-                let mut focus = *item;
-                let inset = dialog::scale(3, dpi);
-                focus.left += inset;
-                focus.top += inset;
-                focus.right -= inset;
-                focus.bottom -= inset;
-                let _ = DrawFocusRect(hdc, &focus);
-            }
+        let color = if selected {
+            palette.text
+        } else {
+            palette.secondary_text
+        };
+        dialog::draw_text_in(
+            tab,
+            hdc,
+            &mut rect,
+            &labels[index as usize],
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            color,
+        );
+        if focused {
+            let mut focus = *item;
+            let inset = dialog::scale(3, dpi);
+            focus.left += inset;
+            focus.top += inset;
+            focus.right -= inset;
+            focus.bottom -= inset;
+            let _ = unsafe { DrawFocusRect(hdc, &focus) };
         }
     }
 
@@ -1708,6 +1611,16 @@ unsafe extern "system" fn options_proc(
     }
     let state = &mut *ptr;
 
+    // The colour swatch previews the picked colour, so it cannot use the
+    // dialog background the host answers for every other label.
+    if msg == WM_CTLCOLORSTATIC && HWND(lparam.0 as *mut c_void) == state.controls.swatch {
+        return state.host.ctl_color(
+            HDC(wparam.0 as *mut c_void),
+            state.cfg.pin_color,
+            state.swatch_brush,
+        );
+    }
+
     if let Some(result) = state.host.handle(msg, wparam, lparam) {
         return result;
     }
@@ -1733,15 +1646,7 @@ unsafe extern "system" fn options_proc(
             match item.CtlID as i32 {
                 IDC_TAB => state.draw_tab_item(item),
                 id if is_push_button(id) => {
-                    let text = dialog::window_text(item.hwndItem);
-                    dialog::draw_push_button(
-                        item.hDC,
-                        item.hwndItem,
-                        &item.rcItem,
-                        &text,
-                        item.itemState.0,
-                        &state.host.brushes.palette,
-                    );
+                    dialog::draw_push_button_item(item, &state.host.brushes.palette);
                 }
                 _ => {}
             }
@@ -1760,34 +1665,11 @@ unsafe extern "system" fn options_proc(
             }
             0
         }
-        WM_CTLCOLORSTATIC => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            let control = HWND(lparam.0 as *mut c_void);
-            let palette = state.host.brushes.palette;
-            if control == state.controls.swatch {
-                state
-                    .host
-                    .ctl_color(hdc, state.cfg.pin_color, state.swatch_brush)
-            } else {
-                state
-                    .host
-                    .ctl_color(hdc, palette.window_bg, state.host.brushes.window())
-            }
-        }
         WM_CTLCOLORBTN => {
             let hdc = HDC(wparam.0 as *mut c_void);
             let control = HWND(lparam.0 as *mut c_void);
-            let palette = state.host.brushes.palette;
             let id = unsafe { GetDlgCtrlID(control) };
-            if is_push_button(id) {
-                state
-                    .host
-                    .ctl_color(hdc, palette.button_bg, state.host.brushes.button())
-            } else {
-                state
-                    .host
-                    .ctl_color(hdc, palette.window_bg, state.host.brushes.window())
-            }
+            state.host.ctl_color_button(hdc, is_push_button(id))
         }
         _ => 0,
     }
@@ -2208,46 +2090,14 @@ unsafe fn paint_groupbox(hwnd: HWND) {
     let top = dialog::scale(8, dpi).min(rect.bottom - rect.top - 1).max(0);
     let border = palette.border;
     let edge = dialog::scale(1, dpi).max(1);
-    dialog::fill_solid(
-        hdc,
-        &RECT {
-            left: rect.left,
-            top,
-            right: rect.right,
-            bottom: top + edge,
-        },
-        border,
-    );
-    dialog::fill_solid(
-        hdc,
-        &RECT {
-            left: rect.left,
-            top: rect.bottom - edge,
-            right: rect.right,
-            bottom: rect.bottom,
-        },
-        border,
-    );
-    dialog::fill_solid(
-        hdc,
-        &RECT {
-            left: rect.left,
-            top: top + edge,
-            right: rect.left + edge,
-            bottom: rect.bottom - edge,
-        },
-        border,
-    );
-    dialog::fill_solid(
-        hdc,
-        &RECT {
-            left: rect.right - edge,
-            top: top + edge,
-            right: rect.right,
-            bottom: rect.bottom - edge,
-        },
-        border,
-    );
+    // The frame starts below the top edge, where the caption sits.
+    let frame = RECT {
+        left: rect.left,
+        top,
+        right: rect.right,
+        bottom: rect.bottom,
+    };
+    outline_rect(hdc, &frame, edge, border);
 
     let title = dialog::window_text(hwnd);
     if !title.is_empty() {
@@ -2279,16 +2129,14 @@ unsafe fn paint_groupbox(hwnd: HWND) {
         dialog::fill_solid(hdc, &label, palette.window_bg);
         label.left += pad;
         label.right -= pad;
-        unsafe {
-            SetTextColor(hdc, COLORREF(palette.secondary_text));
-            SetBkMode(hdc, TRANSPARENT);
-            let _ = DrawTextW(
-                hdc,
-                &mut text[..len],
-                &mut label,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
-        }
+        dialog::draw_text_in(
+            hwnd,
+            hdc,
+            &mut label,
+            &title,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            palette.secondary_text,
+        );
     }
 
     let _ = unsafe { EndPaint(hwnd, &paint) };
@@ -2388,9 +2236,8 @@ unsafe extern "system" fn edit_border_proc(
     }
 }
 
-/// Draw a 1px outline just inside `rect`.
-fn outline_rect(hdc: HDC, rect: &RECT, color: u32) {
-    let edge = 1;
+/// Draw an `edge`-pixel outline just inside `rect`.
+fn outline_rect(hdc: HDC, rect: &RECT, edge: i32, color: u32) {
     for line in [
         RECT {
             left: rect.left,
@@ -2478,7 +2325,7 @@ unsafe fn paint_edit_frame(hwnd: HWND) {
     ] {
         dialog::fill_solid(hdc, &strip, state.host.brushes.palette.control_bg);
     }
-    outline_rect(hdc, &window, color);
+    outline_rect(hdc, &window, 1, color);
     let _ = unsafe { ReleaseDC(hwnd, hdc) };
 }
 
@@ -2560,34 +2407,7 @@ unsafe fn paint_updown(hwnd: HWND) {
     dialog::fill_solid(hdc, &rect, palette.control_bg);
     let edge = dialog::scale(1, dpi).max(1);
     let border = palette.border;
-    for line in [
-        RECT {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.top + edge,
-        },
-        RECT {
-            left: rect.left,
-            top: rect.bottom - edge,
-            right: rect.right,
-            bottom: rect.bottom,
-        },
-        RECT {
-            left: rect.left,
-            top: rect.top + edge,
-            right: rect.left + edge,
-            bottom: rect.bottom - edge,
-        },
-        RECT {
-            left: rect.right - edge,
-            top: rect.top + edge,
-            right: rect.right,
-            bottom: rect.bottom - edge,
-        },
-    ] {
-        dialog::fill_solid(hdc, &line, border);
-    }
+    outline_rect(hdc, &rect, edge, border);
 
     let mid = (rect.top + rect.bottom) / 2;
     let upper = RECT {
@@ -2623,20 +2443,16 @@ fn draw_arrow(hdc: HDC, state: &OptionsState, rect: &RECT, up: bool, color: u32)
         );
         return;
     }
-    let mut glyph = [if up { 0xE70E_u16 } else { 0xE70D_u16 }]; // ChevronUp / ChevronDown
+    let glyph = if up { "\u{E70E}" } else { "\u{E70D}" }; // ChevronUp / ChevronDown
     let mut area = *rect;
-    unsafe {
-        let previous = SelectObject(hdc, HGDIOBJ(state.icon_font.0));
-        SetTextColor(hdc, COLORREF(color));
-        SetBkMode(hdc, TRANSPARENT);
-        let _ = DrawTextW(
-            hdc,
-            &mut glyph,
-            &mut area,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-        let _ = SelectObject(hdc, previous);
-    }
+    dialog::draw_text_with_font(
+        state.icon_font,
+        hdc,
+        &mut area,
+        glyph,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        color,
+    );
 }
 
 /// Draw a thin up/down chevron.
@@ -2738,7 +2554,6 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     };
     let mut paint = PAINTSTRUCT::default();
     let hdc = BeginPaint(hwnd, &mut paint);
-    let _font = dialog::ControlFont::select(hwnd, hdc);
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
     FillRect(hdc, &rect, state.host.brushes.control());
@@ -2749,32 +2564,19 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     } else {
         state.host.brushes.palette.border
     };
-    let mut line = rect;
-    line.bottom = line.top + 1;
-    dialog::fill_solid(hdc, &line, border);
-    line = rect;
-    line.top = line.bottom - 1;
-    dialog::fill_solid(hdc, &line, border);
-    line = rect;
-    line.right = line.left + 1;
-    dialog::fill_solid(hdc, &line, border);
-    line = rect;
-    line.left = line.right - 1;
-    dialog::fill_solid(hdc, &line, border);
+    outline_rect(hdc, &rect, 1, border);
 
     let text = hotkey_text(hwnd);
-    let mut text_wide = dialog::wide(&text);
-    let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = rect;
     text_rect.left += dialog::scale(5, state.host.dpi);
     text_rect.right -= dialog::scale(2, state.host.dpi);
-    SetTextColor(hdc, COLORREF(state.host.brushes.palette.text));
-    SetBkMode(hdc, TRANSPARENT);
-    let _ = DrawTextW(
+    dialog::draw_text_in(
+        hwnd,
         hdc,
-        &mut text_wide[..text_len],
         &mut text_rect,
+        &text,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        state.host.brushes.palette.text,
     );
     let _ = EndPaint(hwnd, &paint);
 }
@@ -2988,35 +2790,17 @@ unsafe fn paint_combo(hwnd: HWND) {
             String::new()
         }
     };
-    let mut text_wide = dialog::wide(&text);
-    let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = rect;
     text_rect.left += dialog::scale(8, dpi);
     text_rect.right = arrow_rect.left - dialog::scale(2, dpi);
-    // The painter owns the whole field, so the font the control holds has to
-    // be selected here; otherwise GDI falls back to the system font.
-    let control_font =
-        unsafe { HFONT(SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void) };
-    let previous_font = unsafe {
-        if control_font.is_invalid() {
-            HGDIOBJ::default()
-        } else {
-            SelectObject(hdc, HGDIOBJ(control_font.0))
-        }
-    };
-    unsafe {
-        SetTextColor(hdc, COLORREF(palette.text));
-        SetBkMode(hdc, TRANSPARENT);
-        let _ = DrawTextW(
-            hdc,
-            &mut text_wide[..text_len],
-            &mut text_rect,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-        );
-        if !previous_font.is_invalid() {
-            let _ = SelectObject(hdc, previous_font);
-        }
-    }
+    dialog::draw_text_in(
+        hwnd,
+        hdc,
+        &mut text_rect,
+        &text,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        palette.text,
+    );
     let _ = EndPaint(hwnd, &paint);
 }
 

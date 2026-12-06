@@ -10,31 +10,33 @@ use std::ffi::c_void;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER,
-    DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL, FillRect, GetDC,
-    GetMonitorInfoW, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
+    CLEARTYPE_QUALITY, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DRAW_TEXT_FORMAT,
+    DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL,
+    FillRect, GetDC, GetMonitorInfoW, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PS_SOLID, ReleaseDC, RoundRect,
     SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    ICC_HOTKEY_CLASS, ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES,
-    ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, INITCOMMONCONTROLSEX_ICC, InitCommonControlsEx,
-    ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
+    DRAWITEMSTRUCT, ICC_HOTKEY_CLASS, ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES,
+    ICC_TAB_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, INITCOMMONCONTROLSEX_ICC,
+    InitCommonControlsEx, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
 };
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateDialogIndirectParamW, CreateWindowExW, DLGPROC, DLGTEMPLATE,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetCursorPos,
     GetDlgCtrlID, GetMessageW, GetParent, GetWindowLongPtrW, IsDialogMessageW, IsWindow,
     MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
-    PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
-    WM_CLOSE, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_ERASEBKGND, WM_GETFONT,
-    WM_SETFONT, WNDPROC,
+    PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE,
+    WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_CLOSE, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_GETFONT, WM_SETFONT, WNDPROC,
 };
 use windows::core::PCWSTR;
 
@@ -203,6 +205,94 @@ pub fn set_state(hwnd: HWND, state: *mut c_void) {
 
 pub fn state_ptr<T>(hwnd: HWND) -> *mut T {
     unsafe { GetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_USER)) as *mut T }
+}
+
+/// Shape of the modal dialogs the application shows on top of a parent: a
+/// fixed-size popup with a caption, a system menu and a font, centered on the
+/// monitor under the cursor.
+pub struct ModalSpec {
+    pub style: u32,
+    pub ex_style: u32,
+    /// Dialog size in dialog units.
+    pub template: (i16, i16),
+    /// Client size in 96-DPI pixels, used to center the dialog.
+    pub client: (i32, i32),
+    /// Disable the parent while the dialog is open and hand it back the
+    /// foreground afterwards.
+    pub disables_parent: bool,
+}
+
+impl ModalSpec {
+    pub fn new(template: (i16, i16), client: (i32, i32)) -> Self {
+        Self {
+            style: WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME,
+            ex_style: WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
+            template,
+            client,
+            disables_parent: false,
+        }
+    }
+
+    /// Take the parent out of the picture while the dialog is open, so it
+    /// cannot be activated behind it.
+    pub fn owning_parent(mut self) -> Self {
+        self.disables_parent = true;
+        self
+    }
+}
+
+/// Create and run a modal dialog around `state`.
+///
+/// The dialog is created from `spec` (its window procedure builds the controls
+/// in `WM_INITDIALOG`), `prepare` shows it, and the modal loop runs until it
+/// closes.  The state comes back with the dialog's outcome: `None` when the
+/// dialog could not be created (the error has been reported), otherwise
+/// whether the application is still running and the state the caller reads its
+/// result from.
+pub fn run_modal_dialog<T>(
+    parent: HWND,
+    spec: &ModalSpec,
+    proc: DLGPROC,
+    state: Box<T>,
+    prepare: impl FnOnce(&mut T, HWND),
+) -> Option<(bool, Box<T>)> {
+    let template = DialogTemplate::new(
+        spec.style | DS_SETFONT,
+        spec.ex_style,
+        spec.template.0,
+        spec.template.1,
+    );
+    let state_ptr = Box::into_raw(state);
+    let Some(dlg) = create_dialog(&template, parent, proc, state_ptr as *mut c_void) else {
+        unsafe {
+            drop(Box::from_raw(state_ptr));
+        }
+        message_box(parent, &crate::lang::get("err_wnd_class"), true);
+        return None;
+    };
+
+    center_dialog(dlg, spec.client.0, spec.client.1, spec.style, spec.ex_style);
+
+    unsafe {
+        if spec.disables_parent {
+            let _ = EnableWindow(parent, false);
+        }
+        prepare(&mut *state_ptr, dlg);
+    }
+
+    let quit = run_modal_loop(dlg);
+    close(dlg);
+    unsafe {
+        if spec.disables_parent {
+            let _ = EnableWindow(parent, true);
+            // Closing the child would otherwise hand the foreground back to
+            // whatever window was active before it opened (a browser, say),
+            // leaving the parent behind that window.
+            let _ = SetForegroundWindow(parent);
+        }
+    }
+
+    Some((quit, unsafe { Box::from_raw(state_ptr) }))
 }
 
 // --- DPI helpers ---
@@ -438,6 +528,22 @@ impl DialogHost {
         brush.0 as isize
     }
 
+    /// `WM_CTLCOLORSTATIC` for a label on the dialog background.
+    pub fn ctl_color_static(&self, hdc: HDC) -> isize {
+        self.ctl_color(hdc, self.brushes.palette.window_bg, self.brushes.window())
+    }
+
+    /// `WM_CTLCOLORBTN` for the buttons the dialog hosts: push buttons sit on
+    /// the button colour, the group boxes and check boxes on the dialog
+    /// background.
+    pub fn ctl_color_button(&self, hdc: HDC, is_push: bool) -> isize {
+        if is_push {
+            self.ctl_color(hdc, self.brushes.palette.button_bg, self.brushes.button())
+        } else {
+            self.ctl_color_static(hdc)
+        }
+    }
+
     /// Fill the dialog background for `WM_ERASEBKGND`.
     pub fn erase_background(&self, hdc: HDC) -> isize {
         let mut rect = RECT::default();
@@ -458,6 +564,7 @@ impl DialogHost {
             WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX | WM_CTLCOLORSCROLLBAR => {
                 Some(self.ctl_color(hdc, self.brushes.palette.control_bg, self.brushes.control()))
             }
+            WM_CTLCOLORSTATIC => Some(self.ctl_color_static(hdc)),
             WM_ERASEBKGND => Some(self.erase_background(hdc)),
             WM_CLOSE => {
                 close(self.dlg);
@@ -576,6 +683,48 @@ pub fn create_child(parent: HWND, spec: &ChildSpec, font: HFONT) -> HWND {
             hwnd
         }
         _ => HWND::default(),
+    }
+}
+
+/// Creates the child controls of a dialog, scaling their 96-DPI rectangles for
+/// the dialog's DPI.  Each dialog otherwise repeats the same closure around
+/// [`create_child`].
+pub struct Children {
+    parent: HWND,
+    font: HFONT,
+    dpi: u32,
+}
+
+impl Children {
+    pub fn new(parent: HWND, font: HFONT, dpi: u32) -> Self {
+        Self { parent, font, dpi }
+    }
+
+    /// Create one child at a 96-DPI `(x, y, width, height)` rectangle.
+    pub fn create(
+        &self,
+        class: PCWSTR,
+        text: &str,
+        style: u32,
+        id: i32,
+        rect: (i32, i32, i32, i32),
+    ) -> HWND {
+        let (x, y, width, height) = rect;
+        create_child(
+            self.parent,
+            &ChildSpec {
+                class,
+                text: text.to_string(),
+                style,
+                ex_style: 0,
+                id,
+                x: scale(x, self.dpi),
+                y: scale(y, self.dpi),
+                width: scale(width, self.dpi),
+                height: scale(height, self.dpi),
+            },
+            self.font,
+        )
     }
 }
 
@@ -709,6 +858,58 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Draw one line of `text` with the font already selected into `hdc`.
+fn draw_text(hdc: HDC, rect: &mut RECT, text: &str, format: DRAW_TEXT_FORMAT, color: u32) {
+    let mut wide = wide(text);
+    let len = wide.len().saturating_sub(1);
+    unsafe {
+        SetTextColor(hdc, COLORREF(color));
+        SetBkMode(hdc, TRANSPARENT);
+        let _ = DrawTextW(hdc, &mut wide[..len], rect, format);
+    }
+}
+
+/// Draw one line of `text` with `control`'s own font.
+///
+/// An owner-drawn control paints through a DC that still carries the system
+/// font, so its font has to be selected first; the wide string's terminator
+/// has to be trimmed as well.  This does both, plus the transparent background
+/// and the text colour every painter wants.
+pub fn draw_text_in(
+    control: HWND,
+    hdc: HDC,
+    rect: &mut RECT,
+    text: &str,
+    format: DRAW_TEXT_FORMAT,
+    color: u32,
+) {
+    let _font = ControlFont::select(control, hdc);
+    draw_text(hdc, rect, text, format, color);
+}
+
+/// Draw one line of `text` with an explicit font, for glyphs that use the icon
+/// face instead of the control's text font.
+pub fn draw_text_with_font(
+    font: HFONT,
+    hdc: HDC,
+    rect: &mut RECT,
+    text: &str,
+    format: DRAW_TEXT_FORMAT,
+    color: u32,
+) {
+    let previous = if font.is_invalid() {
+        None
+    } else {
+        Some(unsafe { SelectObject(hdc, HGDIOBJ(font.0)) })
+    };
+    draw_text(hdc, rect, text, format, color);
+    if let Some(previous) = previous {
+        unsafe {
+            let _ = SelectObject(hdc, previous);
+        }
+    }
+}
+
 /// Fill a rectangle with a solid colour.
 pub fn fill_solid(hdc: HDC, rect: &RECT, color: u32) {
     unsafe {
@@ -833,7 +1034,6 @@ pub fn draw_push_button(
     item_state: u32,
     palette: &Palette,
 ) {
-    let _font = ControlFont::select(control, hdc);
     let focused = item_state & ODS_FOCUS.0 != 0;
     let selected = item_state & ODS_SELECTED.0 != 0;
     let disabled = item_state & ODS_DISABLED.0 != 0;
@@ -862,20 +1062,18 @@ pub fn draw_push_button(
     fill_solid(hdc, rect, palette.window_bg);
     fill_round_rect(hdc, rect, scale(8, dpi), background, border);
 
-    let mut text_wide = wide(text);
-    let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = *rect;
     text_rect.left += scale(6, dpi);
     text_rect.right -= scale(6, dpi);
+    draw_text_in(
+        control,
+        hdc,
+        &mut text_rect,
+        text,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        text_color,
+    );
     unsafe {
-        SetTextColor(hdc, COLORREF(text_color));
-        SetBkMode(hdc, TRANSPARENT);
-        let _ = DrawTextW(
-            hdc,
-            &mut text_wide[..text_len],
-            &mut text_rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
         if focused {
             let mut focus = *rect;
             let inset = scale(3, dpi);
@@ -886,6 +1084,19 @@ pub fn draw_push_button(
             let _ = DrawFocusRect(hdc, &focus);
         }
     }
+}
+
+/// Paint one owner-drawn push button from its `WM_DRAWITEM` payload.
+pub fn draw_push_button_item(item: &DRAWITEMSTRUCT, palette: &Palette) {
+    let text = window_text(item.hwndItem);
+    draw_push_button(
+        item.hDC,
+        item.hwndItem,
+        &item.rcItem,
+        &text,
+        item.itemState.0,
+        palette,
+    );
 }
 
 #[cfg(test)]

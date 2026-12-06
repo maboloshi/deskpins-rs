@@ -17,12 +17,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_CREATE, GA_ROOT, GetAncestor, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW,
-    WINEVENT_OUTOFCONTEXT,
+    EVENT_OBJECT_CREATE, GA_ROOT, GetAncestor, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT,
 };
 
 use crate::config::{AutoPinRule, Config};
+use crate::util::{window_class, window_title};
 
 /// Message posted to the main window when a new window is created and should be queued.
 pub const WM_QUEUE_WINDOW: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
@@ -210,8 +210,8 @@ fn window_matches_rules(hwnd: HWND, rules: &[AutoPinRule]) -> bool {
         return false;
     }
 
-    let title = get_window_text(hwnd);
-    let class = get_window_class(hwnd);
+    let title = window_title(hwnd);
+    let class = window_class(hwnd);
 
     rules.iter().any(|rule| rule_matches(rule, &title, &class))
 }
@@ -274,26 +274,6 @@ fn wildmatch_impl(p: &str, t: &str) -> bool {
     }
 
     pi == plen
-}
-
-fn get_window_text(hwnd: HWND) -> String {
-    unsafe {
-        let len = GetWindowTextLengthW(hwnd);
-        if len == 0 {
-            return String::new();
-        }
-        let mut buf = vec![0u16; (len + 1) as usize];
-        GetWindowTextW(hwnd, &mut buf);
-        String::from_utf16_lossy(&buf[..len as usize])
-    }
-}
-
-fn get_window_class(hwnd: HWND) -> String {
-    let mut buf = [0u16; 256];
-    unsafe {
-        let len = GetClassNameW(hwnd, &mut buf);
-        String::from_utf16_lossy(&buf[..len as usize])
-    }
 }
 
 #[cfg(test)]

@@ -11,12 +11,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, STM_SETICON, SW_SHOW,
-    SW_SHOWNORMAL, SendMessageW, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC,
-    WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY, WM_SETTINGCHANGE,
+    SW_SHOWNORMAL, SendMessageW, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN, WM_DPICHANGED,
+    WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY, WM_SETTINGCHANGE,
 };
 use windows::core::{PCWSTR, w as wstr};
 
-use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
+use crate::dialog::{self, DialogHost, IDCANCEL};
 use crate::lang;
 use crate::theme;
 use crate::win32_raw::MAKEINTRESOURCEW;
@@ -94,62 +94,44 @@ impl AboutState {
         let dpi = self.host.dpi;
         let mut c = Controls::default();
 
-        let mk = |class: PCWSTR,
-                  text: &str,
-                  style: u32,
-                  id: i32,
-                  x: i32,
-                  y: i32,
-                  w: i32,
-                  h: i32|
-         -> HWND {
-            dialog::create_child(
-                dlg,
-                &ChildSpec {
-                    class,
-                    text: text.to_string(),
-                    style,
-                    ex_style: 0,
-                    id,
-                    x: dialog::scale(x, dpi),
-                    y: dialog::scale(y, dpi),
-                    width: dialog::scale(w, dpi),
-                    height: dialog::scale(h, dpi),
-                },
-                font,
-            )
-        };
+        let children = dialog::Children::new(dlg, font, dpi);
 
         let label = windows::core::w!("STATIC");
         let button = windows::core::w!("BUTTON");
 
-        c.icon = mk(label, "", dialog::SS_ICON, IDC_ABOUT_ICON, 20, 18, 48, 48);
-        c.app_name = mk(label, "", dialog::SS_LEFT, IDC_APP_NAME, 80, 18, 280, 26);
-        c.version = mk(label, "", dialog::SS_LEFT, IDC_VERSION, 80, 46, 280, 20);
-        c.tagline = mk(label, "", dialog::SS_LEFT, IDC_TAGLINE, 80, 68, 280, 20);
-        c.about_text = mk(label, "", dialog::SS_LEFT, IDC_ABOUT_TEXT, 20, 96, 340, 72);
-        c.pins_used = mk(label, "", dialog::SS_LEFT, IDC_PINS_USED, 20, 176, 200, 20);
-        c.link = mk(
+        c.icon = children.create(label, "", dialog::SS_ICON, IDC_ABOUT_ICON, (20, 18, 48, 48));
+        c.app_name = children.create(label, "", dialog::SS_LEFT, IDC_APP_NAME, (80, 18, 280, 26));
+        c.version = children.create(label, "", dialog::SS_LEFT, IDC_VERSION, (80, 46, 280, 20));
+        c.tagline = children.create(label, "", dialog::SS_LEFT, IDC_TAGLINE, (80, 68, 280, 20));
+        c.about_text = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_ABOUT_TEXT,
+            (20, 96, 340, 72),
+        );
+        c.pins_used = children.create(
+            label,
+            "",
+            dialog::SS_LEFT,
+            IDC_PINS_USED,
+            (20, 176, 200, 20),
+        );
+        c.link = children.create(
             windows::core::w!("SysLink"),
             "",
             dialog::WS_TABSTOP,
             IDC_LINK,
-            20,
-            200,
-            340,
-            24,
+            (20, 200, 340, 24),
         );
-        c.ok = mk(
+        c.ok = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             dialog::IDOK,
-            288,
-            226,
-            80,
-            28,
+            (288, 226, 80, 28),
         );
-        c.hidden_cancel = mk(button, "", 0, IDCANCEL, 0, 0, 0, 0);
+        c.hidden_cancel = children.create(button, "", 0, IDCANCEL, (0, 0, 0, 0));
         dialog::show(c.hidden_cancel, false);
         unsafe {
             SendMessageW(dlg, DM_SETDEFID, WPARAM(dialog::IDOK as usize), LPARAM(0));
@@ -272,46 +254,23 @@ impl Drop for AboutState {
 }
 
 pub fn show(parent: HWND, pin_count: usize) {
-    let style = dialog::WS_POPUP | dialog::WS_CAPTION | dialog::WS_SYSMENU | dialog::DS_MODALFRAME;
-    let template = DialogTemplate::new(
-        style | dialog::DS_SETFONT,
-        dialog::WS_EX_DLGMODALFRAME | dialog::WS_EX_CONTROLPARENT,
-        230,
-        170,
-    );
-    let state = Box::new(AboutState::new(pin_count));
-    let state_ptr = Box::into_raw(state);
-
-    let Some(dlg) = dialog::create_dialog(
-        &template,
+    let spec = dialog::ModalSpec::new((230, 170), (CLIENT_W, CLIENT_H));
+    let Some((_, _state)) = dialog::run_modal_dialog(
         parent,
+        &spec,
         Some(about_proc),
-        state_ptr as *mut c_void,
+        Box::new(AboutState::new(pin_count)),
+        |state: &mut AboutState, dlg| unsafe {
+            let dpi = GetDpiForWindow(dlg).max(96);
+            state.set_dpi(dpi);
+            state.layout();
+            let _ = ShowWindow(dlg, SW_SHOW);
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dlg);
+            let _ = SetFocus(state.controls.ok);
+        },
     ) else {
-        unsafe {
-            drop(Box::from_raw(state_ptr));
-        }
-        dialog::message_box(parent, &lang::get("err_wnd_class"), true);
         return;
     };
-
-    dialog::center_dialog(dlg, CLIENT_W, CLIENT_H, style, dialog::WS_EX_DLGMODALFRAME);
-
-    unsafe {
-        let state = &mut *state_ptr;
-        let dpi = GetDpiForWindow(dlg).max(96);
-        state.set_dpi(dpi);
-        state.layout();
-        let _ = ShowWindow(dlg, SW_SHOW);
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dlg);
-        let _ = SetFocus(state.controls.ok);
-    }
-
-    let _ = dialog::run_modal_loop(dlg);
-    dialog::close(dlg);
-    unsafe {
-        drop(Box::from_raw(state_ptr));
-    }
 }
 
 unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
@@ -359,15 +318,7 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
         WM_DRAWITEM => {
             let item = &*(lparam.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT);
             if item.CtlID as i32 == dialog::IDOK {
-                let text = dialog::window_text(item.hwndItem);
-                dialog::draw_push_button(
-                    item.hDC,
-                    item.hwndItem,
-                    &item.rcItem,
-                    &text,
-                    item.itemState.0,
-                    &state.host.brushes.palette,
-                );
+                dialog::draw_push_button_item(item, &state.host.brushes.palette);
             }
             1
         }
@@ -384,21 +335,9 @@ unsafe extern "system" fn about_proc(dlg: HWND, msg: u32, wparam: WPARAM, lparam
             }
             0
         }
-        WM_CTLCOLORSTATIC => {
-            let hdc = HDC(wparam.0 as *mut c_void);
-            state.host.ctl_color(
-                hdc,
-                state.host.brushes.palette.window_bg,
-                state.host.brushes.window(),
-            )
-        }
         WM_CTLCOLORBTN => {
             let hdc = HDC(wparam.0 as *mut c_void);
-            state.host.ctl_color(
-                hdc,
-                state.host.brushes.palette.button_bg,
-                state.host.brushes.button(),
-            )
+            state.host.ctl_color_button(hdc, true)
         }
         _ => 0,
     }

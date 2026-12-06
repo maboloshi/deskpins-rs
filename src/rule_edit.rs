@@ -13,22 +13,20 @@ use windows::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, SetROP2, WHITE_PEN,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, ReleaseCapture, SetCapture, SetFocus,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, GA_ROOT, GWLP_USERDATA, GWLP_WNDPROC, GetAncestor, GetClassNameW,
-    GetDlgCtrlID, GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IDC_ARROW, IDC_CROSS, IsWindowVisible, LoadCursorW,
-    SW_SHOW, SendMessageW, SetCursor, SetWindowLongPtrW, ShowWindow, WM_APP, WM_CAPTURECHANGED,
-    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_DRAWITEM, WM_INITDIALOG,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WindowFromPoint,
+    CallWindowProcW, GA_ROOT, GWLP_USERDATA, GWLP_WNDPROC, GetAncestor, GetDlgCtrlID, GetParent,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IDC_ARROW, IDC_CROSS,
+    IsWindowVisible, LoadCursorW, SW_SHOW, SendMessageW, SetCursor, SetWindowLongPtrW, ShowWindow,
+    WM_APP, WM_CAPTURECHANGED, WM_COMMAND, WM_CTLCOLORBTN, WM_DPICHANGED, WM_DRAWITEM,
+    WM_INITDIALOG, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETTINGCHANGE, WindowFromPoint,
 };
 
 use crate::config::AutoPinRule;
-use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
+use crate::dialog::{self, DialogHost, IDCANCEL};
 use crate::lang;
 use crate::theme;
+use crate::util::{window_class, window_title};
 
 const CLIENT_W: i32 = 380;
 const CLIENT_H: i32 = 206;
@@ -117,109 +115,64 @@ impl RuleEditState {
         let dpi = self.host.dpi;
         let mut c = Controls::default();
 
-        let mk = |class: windows::core::PCWSTR,
-                  text: &str,
-                  style: u32,
-                  id: i32,
-                  x: i32,
-                  y: i32,
-                  w: i32,
-                  h: i32|
-         -> HWND {
-            dialog::create_child(
-                dlg,
-                &ChildSpec {
-                    class,
-                    text: text.to_string(),
-                    style,
-                    ex_style: 0,
-                    id,
-                    x: dialog::scale(x, dpi),
-                    y: dialog::scale(y, dpi),
-                    width: dialog::scale(w, dpi),
-                    height: dialog::scale(h, dpi),
-                },
-                font,
-            )
-        };
+        let children = dialog::Children::new(dlg, font, dpi);
 
         let label = windows::core::w!("STATIC");
         let edit = windows::core::w!("EDIT");
         let button = windows::core::w!("BUTTON");
 
-        c.description_label = mk(label, "", dialog::SS_LEFT, 0, 16, 18, 88, 20);
-        c.description = mk(
+        c.description_label = children.create(label, "", dialog::SS_LEFT, 0, (16, 18, 88, 20));
+        c.description = children.create(
             edit,
             "",
             dialog::WS_TABSTOP | dialog::ES_AUTOHSCROLL,
             IDC_DESCRIPTION,
-            108,
-            16,
-            256,
-            24,
+            (108, 16, 256, 24),
         );
-        c.title_label = mk(label, "", dialog::SS_LEFT, 0, 16, 52, 88, 20);
-        c.title = mk(
+        c.title_label = children.create(label, "", dialog::SS_LEFT, 0, (16, 52, 88, 20));
+        c.title = children.create(
             edit,
             "",
             dialog::WS_TABSTOP | dialog::ES_AUTOHSCROLL,
             IDC_TITLE,
-            108,
-            50,
-            196,
-            24,
+            (108, 50, 196, 24),
         );
-        c.pick_title = mk(
+        c.pick_title = children.create(
             button,
             "",
             dialog::WS_TABSTOP,
             IDC_PICK_TITLE,
-            308,
-            50,
-            56,
-            24,
+            (308, 50, 56, 24),
         );
-        c.class_label = mk(label, "", dialog::SS_LEFT, 0, 16, 86, 88, 20);
-        c.class = mk(
+        c.class_label = children.create(label, "", dialog::SS_LEFT, 0, (16, 86, 88, 20));
+        c.class = children.create(
             edit,
             "",
             dialog::WS_TABSTOP | dialog::ES_AUTOHSCROLL,
             IDC_CLASS,
-            108,
-            84,
-            196,
-            24,
+            (108, 84, 196, 24),
         );
-        c.pick_class = mk(
+        c.pick_class = children.create(
             button,
             "",
             dialog::WS_TABSTOP,
             IDC_PICK_CLASS,
-            308,
-            84,
-            56,
-            24,
+            (308, 84, 56, 24),
         );
-        c.hint = mk(label, "", dialog::SS_LEFT, IDC_HINT, 16, 118, 348, 40);
-        c.ok = mk(
+        c.hint = children.create(label, "", dialog::SS_LEFT, IDC_HINT, (16, 118, 348, 40));
+        c.ok = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             dialog::IDOK,
-            214,
-            166,
-            76,
-            26,
+            (214, 166, 76, 26),
         );
-        c.cancel = mk(
+        c.cancel = children.create(
             button,
             "",
             dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
             IDCANCEL,
-            298,
-            166,
-            76,
-            26,
+            (298, 166, 76, 26),
         );
 
         unsafe {
@@ -417,22 +370,6 @@ fn window_under(point: POINT) -> HWND {
     hwnd
 }
 
-fn window_title(hwnd: HWND) -> String {
-    let length = unsafe { GetWindowTextLengthW(hwnd) };
-    if length <= 0 {
-        return String::new();
-    }
-    let mut buffer = vec![0u16; length as usize + 1];
-    let written = unsafe { GetWindowTextW(hwnd, &mut buffer) };
-    String::from_utf16_lossy(&buffer[..written.max(0) as usize])
-}
-
-fn window_class(hwnd: HWND) -> String {
-    let mut buffer = [0u16; 256];
-    let length = unsafe { GetClassNameW(hwnd, &mut buffer) };
-    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
-}
-
 /// Draw a 3 px XOR frame around `hwnd` on the screen; calling it again erases
 /// it, because XOR over the same pixels restores them.
 fn invert_frame(hwnd: HWND) {
@@ -517,53 +454,21 @@ unsafe extern "system" fn capture_button_proc(
 // --- Entry point ---
 
 pub fn show(parent: HWND, rule: &AutoPinRule) -> Option<AutoPinRule> {
-    let style = dialog::WS_POPUP | dialog::WS_CAPTION | dialog::WS_SYSMENU | dialog::DS_MODALFRAME;
-    let template = DialogTemplate::new(
-        style | dialog::DS_SETFONT,
-        dialog::WS_EX_DLGMODALFRAME | dialog::WS_EX_CONTROLPARENT,
-        230,
-        130,
-    );
-    let state = Box::new(RuleEditState::new(rule.clone()));
-    let state_ptr = Box::into_raw(state);
-
-    let Some(dlg) = dialog::create_dialog(
-        &template,
+    let spec = dialog::ModalSpec::new((230, 130), (CLIENT_W, CLIENT_H)).owning_parent();
+    let (quit, mut state) = dialog::run_modal_dialog(
         parent,
+        &spec,
         Some(rule_edit_proc),
-        state_ptr as *mut c_void,
-    ) else {
-        unsafe {
-            drop(Box::from_raw(state_ptr));
-        }
-        dialog::message_box(parent, &lang::get("err_wnd_class"), true);
-        return None;
-    };
-
-    dialog::center_dialog(dlg, CLIENT_W, CLIENT_H, style, dialog::WS_EX_DLGMODALFRAME);
-
-    unsafe {
-        let state = &mut *state_ptr;
-        let dpi = GetDpiForWindow(dlg).max(96);
-        state.set_dpi(dpi);
-        state.layout();
-        let _ = EnableWindow(parent, false);
-        let _ = ShowWindow(dlg, SW_SHOW);
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dlg);
-        let _ = SetFocus(state.controls.description);
-    }
-
-    let quit = dialog::run_modal_loop(dlg);
-    dialog::close(dlg);
-    unsafe {
-        let _ = EnableWindow(parent, true);
-        // Closing the child would otherwise hand the foreground back to
-        // whatever window was active before it opened (a browser, say),
-        // leaving the Options dialog behind that window.
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(parent);
-    }
-
-    let mut state = unsafe { Box::from_raw(state_ptr) };
+        Box::new(RuleEditState::new(rule.clone())),
+        |state: &mut RuleEditState, dlg| unsafe {
+            let dpi = GetDpiForWindow(dlg).max(96);
+            state.set_dpi(dpi);
+            state.layout();
+            let _ = ShowWindow(dlg, SW_SHOW);
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(dlg);
+            let _ = SetFocus(state.controls.description);
+        },
+    )?;
     if !quit {
         return None;
     }
@@ -627,15 +532,7 @@ unsafe extern "system" fn rule_edit_proc(
                 unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::DRAWITEMSTRUCT) };
             let id = item.CtlID as i32;
             if id == dialog::IDOK || id == IDCANCEL {
-                let text = dialog::window_text(item.hwndItem);
-                dialog::draw_push_button(
-                    item.hDC,
-                    item.hwndItem,
-                    &item.rcItem,
-                    &text,
-                    item.itemState.0,
-                    &state.host.brushes.palette,
-                );
+                dialog::draw_push_button_item(item, &state.host.brushes.palette);
             }
             1
         }
@@ -671,31 +568,11 @@ unsafe extern "system" fn rule_edit_proc(
             }
             0
         }
-        WM_CTLCOLORSTATIC => {
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
-            state.host.ctl_color(
-                hdc,
-                state.host.brushes.palette.window_bg,
-                state.host.brushes.window(),
-            )
-        }
         WM_CTLCOLORBTN => {
             let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut c_void);
             let control = HWND(lparam.0 as *mut c_void);
             let is_push = control == state.controls.ok || control == state.controls.cancel;
-            if is_push {
-                state.host.ctl_color(
-                    hdc,
-                    state.host.brushes.palette.button_bg,
-                    state.host.brushes.button(),
-                )
-            } else {
-                state.host.ctl_color(
-                    hdc,
-                    state.host.brushes.palette.window_bg,
-                    state.host.brushes.window(),
-                )
-            }
+            state.host.ctl_color_button(hdc, is_push)
         }
         _ => 0,
     }
