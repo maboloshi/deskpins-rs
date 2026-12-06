@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::theme::{self, Brushes, Palette};
+use crate::theme::{self, Brushes, Metrics, Palette};
 
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
@@ -1060,11 +1060,11 @@ pub fn draw_push_button(
 
     // Clear the corners outside the rounded border with the dialog background.
     fill_solid(hdc, rect, palette.window_bg);
-    fill_round_rect(hdc, rect, scale(8, dpi), background, border);
+    fill_round_rect(hdc, rect, scale(Metrics::CORNER, dpi), background, border);
 
     let mut text_rect = *rect;
-    text_rect.left += scale(6, dpi);
-    text_rect.right -= scale(6, dpi);
+    text_rect.left += scale(Metrics::BUTTON_TEXT_PAD, dpi);
+    text_rect.right -= scale(Metrics::BUTTON_TEXT_PAD, dpi);
     draw_text_in(
         control,
         hdc,
@@ -1076,7 +1076,7 @@ pub fn draw_push_button(
     unsafe {
         if focused {
             let mut focus = *rect;
-            let inset = scale(3, dpi);
+            let inset = scale(Metrics::FOCUS_INSET, dpi);
             focus.left += inset;
             focus.top += inset;
             focus.right -= inset;

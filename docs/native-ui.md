@@ -122,9 +122,16 @@ The chrome the dialogs would otherwise repeat — creating the UI fonts for
 the dialog DPI, handing them to every control, applying the window and
 control themes, recreating the brushes on a live theme switch, and answering
 `WM_ERASEBKGND`/`WM_CTLCOLORDLG`/`WM_CLOSE` — lives in `dialog::DialogHost`.
-A new dialog keeps its own controls and messages and shares the rest.
+A new dialog keeps its own controls and messages and shares the rest: the
+toolkit creates the children at scaled coordinates (`dialog::Children`), runs
+the create / center / modal-loop / close sequence (`dialog::run_modal_dialog`),
+answers `WM_CTLCOLORSTATIC` and `WM_CTLCOLORBTN`, and draws the owner-drawn
+text and outlines through the same helpers.
 
-`Options` (`src/options.rs`) is a tabbed dialog with four pages:
+`Options` (`src/options/`) is a tabbed dialog with four pages.  The module is
+split by concern: `mod.rs` holds the dialog state and messages, `paint.rs` the
+painters and window subclasses for the controls the dialog draws itself, and
+`rules.rs` the Auto-Pin list model and its reordering.
 
 - **Pins**: pin colour (with the system colour picker), pin size (small /
   medium / large), tracking rate, tray double-click behaviour and

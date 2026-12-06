@@ -95,6 +95,33 @@ impl Palette {
     }
 }
 
+/// Repeated 96-DPI measurements of the dialog chrome.
+///
+/// Each value is a base-pixel length; the painters scale it for the dialog DPI
+/// with `dialog::scale`.  Only genuinely repeated distances live here, so a
+/// one-off measurement stays next to the code that uses it.
+pub struct Metrics;
+
+impl Metrics {
+    /// Corner diameter of the rounded push buttons and combo fields.
+    pub const CORNER: i32 = 8;
+    /// Inset of the keyboard focus rectangle from the control's edge.
+    pub const FOCUS_INSET: i32 = 3;
+    /// Padding between a push button's text and its border.
+    pub const BUTTON_TEXT_PAD: i32 = 6;
+    /// Padding of the text inside the numeric fields.
+    pub const EDIT_MARGIN_LEFT: i32 = 7;
+    pub const EDIT_MARGIN_RIGHT: i32 = 4;
+    /// Height of one row in a combo box's drop-down list.
+    pub const COMBO_ROW_HEIGHT: i32 = 20;
+    /// Width of the chevron strip on the right of a combo box.
+    pub const COMBO_ARROW_WIDTH: i32 = 20;
+    /// Height of the accent underline under the selected tab.
+    pub const TAB_UNDERLINE: i32 = 3;
+    /// Thickness of the outline around the group boxes and the spinners.
+    pub const CONTROL_EDGE: i32 = 1;
+}
+
 /// Brushes owned by one dialog; recreate on theme changes.
 pub struct Brushes {
     pub palette: Palette,
