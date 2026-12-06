@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      # .cargo/config.toml links with rust-lld.exe and compiles with clang-cl.
+      - name: Put clang-cl and rust-lld on PATH
+        shell: pwsh
+        run: |
+          if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+            choco install llvm --no-progress -y
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          }
+          $sysroot = rustc --print sysroot
+          "$sysroot\lib\rustlib\x86_64-pc-windows-msvc\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          New-Item -ItemType Directory -Path stage -Force | Out-Null
+          Copy-Item target\release\DeskPins.exe stage
+          Copy-Item LICENSE, README.md, README.zh-CN.md stage
+          $zip = "DeskPins-$tag-win-x64.zip"
+          Compress-Archive -Path stage\* -DestinationPath $zip -Force
+          Write-Host "Created $zip"
+          Get-FileHash $zip -Algorithm SHA256 | Format-List
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: DeskPins-*-win-x64.zip
+          generate_release_notes: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

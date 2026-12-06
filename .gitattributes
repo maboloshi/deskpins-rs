@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+# Binary resources: never touch their line endings.
+*.png binary
+*.ico binary
+*.bmp binary
+*.cur binary
