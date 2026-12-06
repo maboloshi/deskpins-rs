@@ -18,6 +18,7 @@ mod lang;
 mod options;
 mod overlay;
 mod pin;
+mod rule_edit;
 mod theme;
 mod tray;
 mod win32_raw;

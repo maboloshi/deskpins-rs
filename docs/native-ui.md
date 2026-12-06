@@ -118,7 +118,7 @@ Interactive controls carry `&` accelerators.  Chinese strings use the
 customary `(&X)` suffix (for example `确定(&O)`), so the mnemonics stay
 reachable from a Latin keyboard.
 
-The chrome both dialogs would otherwise repeat — creating the UI fonts for
+The chrome the dialogs would otherwise repeat — creating the UI fonts for
 the dialog DPI, handing them to every control, applying the window and
 control themes, recreating the brushes on a live theme switch, and answering
 `WM_ERASEBKGND`/`WM_CTLCOLORDLG`/`WM_CLOSE` — lives in `dialog::DialogHost`.
@@ -132,9 +132,15 @@ A new dialog keeps its own controls and messages and shares the rest.
   the engine sends the new colour and size to every pin window instead of
   waiting for the next pin.
 - **Auto-Pin**: turns Auto-Pin on or off, sets the delay before a matching
-  window is pinned and shows how many enabled rules there are.  Rule editing
-  is still done in `config.json` (see Known limitations), so the page carries
-  a note saying where the rules live and which wildcards they accept.
+  window is pinned, and lists the rules in a view list.  Each row shows a
+  check mark for enabled rules and falls back to a `title ~ … / class ~ …`
+  summary when the rule has no description; clicking the mark (or pressing
+  Space on the focused row) toggles it, double-clicking opens the editor.
+  New / Edit / Delete and Move up / Move down maintain the list, whose order
+  is the order the rules are stored in.  The editor dialog (`src/rule_edit.rs`)
+  has description, title and class fields; its two Pick buttons capture a
+  window by dragging the held mouse over it, filling the field and outlining
+  the window with an XOR frame without activating it.
 - **Hotkeys**: `msctls_hotkey32` controls, read and written with
   `HKM_GETHOTKEY` / `HKM_SETHOTKEY` (no text parsing).  `HKM_SETRULES`
   lists "no modifier" as invalid with `Ctrl` as the substitute, so pressing a
@@ -146,6 +152,10 @@ A new dialog keeps its own controls and messages and shares the rest.
 
 `About` (`src/about.rs`) is also a real dialog with the application icon,
 version, pin count and a `SysLink` pointing at the original project.
+
+The rule editor validates that at least one pattern is set; an all-empty rule
+would never match, and the list reports such a rule (for example one edited by
+hand in `config.json`) as `(no pattern)`.
 
 ## Dark mode
 
@@ -201,6 +211,12 @@ version, pin count and a `SysLink` pointing at the original project.
   the tab to "items + 8 px" left a sliver at its right edge that the classic
   tab body painted with the light `COLOR_3DFACE`, which showed up as a
   full-height pale strip in dark mode.
+- The Auto-Pin rule list sets its own `LVM_SETBKCOLOR`/`LVM_SETTEXTCOLOR`,
+  because a list view paints itself instead of using the dialog's
+  `WM_CTLCOLOR*` brushes.  Its enabled-state column is a `✓`/`□` text marker
+  rather than `LVS_EX_CHECKBOXES`: the visual-style check box is drawn in the
+  light system theme, ignores a custom state image list, and stayed a white
+  square in dark mode.  Clicking the marker toggles the rule.
 - The tray popup menu is drawn by the shell, so it needs the process-wide
   opt-in instead: `SetPreferredAppMode` (`ForceDark` / `Default`),
   `AllowDarkModeForWindow` and `FlushMenuThemes`, all undocumented uxtheme
@@ -223,11 +239,6 @@ was checked on a 150 % display.
 - The hotkey control cannot represent the Windows-key modifier.  A
   Win-modified hotkey configured directly in `config.json` still works, but
   editing that hotkey in Options drops the Win modifier.
-- Auto-Pin rules cannot be created or edited in the UI: the Options page
-  switches Auto-Pin on and sets its delay, and the rules themselves live in
-  `config.json` as `title_pattern` / `class_pattern` pairs.  A full editor
-  (list, add/edit/remove, "drag onto a window to capture its title or class")
-  is still to come.
 - There is no main window or taskbar button by design: DeskPins lives in
   the notification area.
 

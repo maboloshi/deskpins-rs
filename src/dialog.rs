@@ -18,9 +18,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    ICC_HOTKEY_CLASS, ICC_LINK_CLASS, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS,
-    INITCOMMONCONTROLSEX, INITCOMMONCONTROLSEX_ICC, InitCommonControlsEx, ODS_DISABLED, ODS_FOCUS,
-    ODS_SELECTED,
+    ICC_HOTKEY_CLASS, ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES,
+    ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, INITCOMMONCONTROLSEX_ICC, InitCommonControlsEx,
+    ODS_DISABLED, ODS_FOCUS, ODS_SELECTED,
 };
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
@@ -137,7 +137,8 @@ pub fn init_common_controls() {
         | ICC_TAB_CLASSES.0
         | ICC_UPDOWN_CLASS.0
         | ICC_HOTKEY_CLASS.0
-        | ICC_LINK_CLASS.0;
+        | ICC_LINK_CLASS.0
+        | ICC_LISTVIEW_CLASSES.0;
     let data = INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: INITCOMMONCONTROLSEX_ICC(flags),

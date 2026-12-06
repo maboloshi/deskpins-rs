@@ -18,28 +18,35 @@ use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLOR
 use windows::Win32::UI::Controls::{
     BST_CHECKED, BST_UNCHECKED, COMBOBOXINFO, DRAWITEMSTRUCT, EM_SETMARGINS, GetComboBoxInfo,
     HKCOMB_NONE, HKM_GETHOTKEY, HKM_SETHOTKEY, HKM_SETRULES, HOTKEY_CLASS, HOTKEYF_ALT,
-    HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_FOCUS, ODS_SELECTED, TCIF_TEXT, TCITEMW,
-    TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMSIZE, TCM_SETITEMW,
-    TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
+    HOTKEYF_CONTROL, HOTKEYF_SHIFT, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW,
+    LVCOLUMNW_MASK, LVIF_TEXT, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS,
+    LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR,
+    LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETTEXTBKCOLOR,
+    LVM_SETTEXTCOLOR, LVN_ITEMCHANGED, LVN_KEYDOWN, LVNI_FOCUSED, LVNI_SELECTED,
+    LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_NOCOLUMNHEADER, LVS_REPORT, LVS_SHOWSELALWAYS,
+    NM_CLICK, NM_DBLCLK, NMHDR, NMITEMACTIVATE, NMLVKEYDOWN, ODS_FOCUS, ODS_SELECTED, TCIF_TEXT,
+    TCITEMW, TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMSIZE,
+    TCM_SETITEMW, TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL, CB_GETLBTEXT, CB_RESETCONTENT,
     CB_SETCURSEL, CB_SETITEMHEIGHT, CallWindowProcW, EC_LEFTMARGIN, EC_RIGHTMARGIN, GWL_EXSTYLE,
-    GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt, GetParent, GetWindowLongPtrW,
-    GetWindowRect, HTCLIENT, HWND_BOTTOM, HWND_TOP, NCCALCSIZE_PARAMS, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetDlgItemInt,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC,
-    WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS,
-    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETFONT,
-    WM_SETTINGCHANGE, WS_EX_CLIENTEDGE,
+    GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgCtrlID, GetDlgItemInt, GetParent,
+    GetWindowLongPtrW, GetWindowRect, HTCLIENT, HWND_BOTTOM, HWND_TOP, NCCALCSIZE_PARAMS, SW_SHOW,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetDlgItemInt, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG,
+    WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
+    WM_SETFONT, WM_SETREDRAW, WM_SETTINGCHANGE, WS_EX_CLIENTEDGE,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
-use crate::config::{Config, HotkeyDef};
+use crate::config::{AutoPinRule, Config, HotkeyDef};
 use crate::dialog::{self, ChildSpec, DialogHost, DialogTemplate, IDCANCEL};
 use crate::lang;
+use crate::rule_edit;
 use crate::theme::{self, Palette};
 
 const CLIENT_W: i32 = 420;
@@ -71,12 +78,16 @@ const IDC_HK_TOGGLE: i32 = 135;
 const IDC_HK_HINT: i32 = 136;
 
 const IDC_AUTOPIN_ENABLE: i32 = 150;
-const IDC_GROUP_AUTOPIN: i32 = 151;
 const IDC_AUTOPIN_DELAY_LABEL: i32 = 152;
 const IDC_AUTOPIN_DELAY_EDIT: i32 = 153;
 const IDC_AUTOPIN_DELAY_SPIN: i32 = 154;
-const IDC_AUTOPIN_RULES: i32 = 155;
 const IDC_AUTOPIN_HINT: i32 = 156;
+const IDC_RULE_LIST: i32 = 157;
+const IDC_RULE_ADD: i32 = 158;
+const IDC_RULE_EDIT: i32 = 159;
+const IDC_RULE_REMOVE: i32 = 160;
+const IDC_RULE_UP: i32 = 161;
+const IDC_RULE_DOWN: i32 = 162;
 
 const IDC_LANG_LABEL: i32 = 140;
 const IDC_LANG_COMBO: i32 = 141;
@@ -116,11 +127,15 @@ struct Controls {
     hk_hint: HWND,
 
     autopin_enable: HWND,
-    group_autopin: HWND,
     autopin_delay_label: HWND,
     autopin_delay_edit: HWND,
     autopin_delay_spin: HWND,
-    autopin_rules: HWND,
+    rules_list: HWND,
+    rule_add: HWND,
+    rule_edit: HWND,
+    rule_remove: HWND,
+    rule_up: HWND,
+    rule_down: HWND,
     autopin_hint: HWND,
 
     lang_label: HWND,
@@ -167,12 +182,17 @@ impl OptionsState {
         let old = (self.combo_font, self.icon_font);
         self.combo_font = dialog::create_combo_font(self.host.dpi);
         self.icon_font = dialog::create_icon_font(self.host.dpi);
-        for combo in [self.controls.lang_combo, self.controls.size_combo] {
+        for combo in [
+            self.controls.lang_combo,
+            self.controls.size_combo,
+            self.controls.rules_list,
+        ] {
             dialog::set_font(combo, self.combo_font);
         }
         for edit in [self.controls.track_edit, self.controls.autopin_delay_edit] {
             unsafe { apply_edit_margins(edit, self.host.dpi) };
         }
+        self.fit_rule_list();
         dialog::destroy_font(old.0);
         dialog::destroy_font(old.1);
     }
@@ -463,24 +483,14 @@ impl OptionsState {
             360,
             22,
         );
-        c.group_autopin = mk(
-            group,
-            "",
-            dialog::BS_GROUPBOX,
-            IDC_GROUP_AUTOPIN,
-            18,
-            76,
-            384,
-            104,
-        );
         c.autopin_delay_label = mk(
             label,
             "",
             dialog::SS_LEFT,
             IDC_AUTOPIN_DELAY_LABEL,
             28,
-            98,
-            132,
+            74,
+            104,
             22,
         );
         c.autopin_delay_edit = mk(
@@ -488,9 +498,9 @@ impl OptionsState {
             "",
             dialog::WS_TABSTOP | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
             IDC_AUTOPIN_DELAY_EDIT,
-            168,
-            96,
-            80,
+            136,
+            72,
+            70,
             24,
         );
         c.autopin_delay_spin = mk(
@@ -498,20 +508,70 @@ impl OptionsState {
             "",
             dialog::UDS_SETBUDDYINT | dialog::UDS_ARROWKEYS,
             IDC_AUTOPIN_DELAY_SPIN,
-            248,
-            96,
+            206,
+            72,
             20,
             24,
         );
-        c.autopin_rules = mk(
-            label,
+        c.rules_list = mk(
+            windows::core::w!("SysListView32"),
             "",
-            dialog::SS_LEFT,
-            IDC_AUTOPIN_RULES,
+            dialog::WS_TABSTOP | LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
+            IDC_RULE_LIST,
             28,
-            132,
-            364,
-            22,
+            104,
+            258,
+            118,
+        );
+        c.rule_add = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_RULE_ADD,
+            294,
+            104,
+            76,
+            20,
+        );
+        c.rule_edit = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_RULE_EDIT,
+            294,
+            126,
+            76,
+            20,
+        );
+        c.rule_remove = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_RULE_REMOVE,
+            294,
+            148,
+            76,
+            20,
+        );
+        c.rule_up = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_RULE_UP,
+            294,
+            170,
+            76,
+            20,
+        );
+        c.rule_down = mk(
+            button,
+            "",
+            dialog::BS_OWNERDRAW | dialog::WS_TABSTOP,
+            IDC_RULE_DOWN,
+            294,
+            192,
+            76,
+            20,
         );
         c.autopin_hint = mk(
             label,
@@ -519,17 +579,21 @@ impl OptionsState {
             dialog::SS_LEFT,
             IDC_AUTOPIN_HINT,
             28,
-            186,
+            228,
             364,
-            44,
+            52,
         );
         c.autopin_page = vec![
             c.autopin_enable,
-            c.group_autopin,
             c.autopin_delay_label,
             c.autopin_delay_edit,
             c.autopin_delay_spin,
-            c.autopin_rules,
+            c.rules_list,
+            c.rule_add,
+            c.rule_edit,
+            c.rule_remove,
+            c.rule_up,
+            c.rule_down,
             c.autopin_hint,
         ];
 
@@ -618,7 +682,6 @@ impl OptionsState {
                 self.controls.group_tray,
                 self.controls.group_system,
                 self.controls.group_hotkeys,
-                self.controls.group_autopin,
             ] {
                 install_groupbox_paint(group);
             }
@@ -629,17 +692,27 @@ impl OptionsState {
             // Combo boxes and their dropdown lists get a CJK-capable face;
             // the dialog's Segoe UI leaves the drop list to a legacy bitmap
             // font (see `dialog::create_combo_font`).
-            for combo in [self.controls.lang_combo, self.controls.size_combo] {
+            for combo in [
+                self.controls.lang_combo,
+                self.controls.size_combo,
+                self.controls.rules_list,
+            ] {
                 dialog::set_font(combo, self.combo_font);
             }
             for button in [
                 self.controls.ok,
                 self.controls.cancel,
                 self.controls.change_color,
+                self.controls.rule_add,
+                self.controls.rule_edit,
+                self.controls.rule_remove,
+                self.controls.rule_up,
+                self.controls.rule_down,
             ] {
                 dialog::install_button_hover(button);
             }
         }
+        self.setup_rules_list();
         self.set_tab_items();
         self.load_values();
         self.show_page(0);
@@ -707,7 +780,7 @@ impl OptionsState {
         }
     }
 
-    fn load_values(&self) {
+    fn load_values(&mut self) {
         let dlg = self.host.dlg;
         unsafe {
             let _ = SetDlgItemInt(dlg, IDC_TRACK_EDIT, self.cfg.track_rate, false);
@@ -732,11 +805,7 @@ impl OptionsState {
         set_hotkey(self.controls.hk_enter, &self.cfg.hotkey_enter_pin);
         set_hotkey(self.controls.hk_toggle, &self.cfg.hotkey_toggle_pin);
 
-        let enabled_rules = self.cfg.autopin_rules.iter().filter(|r| r.enabled).count();
-        dialog::set_text(
-            self.controls.autopin_rules,
-            &lang::get_fmt("opt_autopin_rules_count", &enabled_rules.to_string()),
-        );
+        self.refresh_rules();
 
         let combo = self.controls.lang_combo;
         unsafe {
@@ -822,12 +891,31 @@ impl OptionsState {
             self.controls.autopin_enable,
             &dialog::with_mnemonic(&lang::get("opt_autopin_enable"), 'A'),
         );
-        dialog::set_text(self.controls.group_autopin, &lang::get("opt_autopin_rules"));
         dialog::set_text(
             self.controls.autopin_delay_label,
             &lang::get("opt_autopin_delay"),
         );
         dialog::set_text(self.controls.autopin_hint, &lang::get("opt_autopin_hint"));
+        dialog::set_text(
+            self.controls.rule_add,
+            &dialog::with_mnemonic(&lang::get("opt_add_rule"), 'N'),
+        );
+        dialog::set_text(
+            self.controls.rule_edit,
+            &dialog::with_mnemonic(&lang::get("opt_edit_rule"), 'E'),
+        );
+        dialog::set_text(
+            self.controls.rule_remove,
+            &dialog::with_mnemonic(&lang::get("opt_remove_rule"), 'R'),
+        );
+        dialog::set_text(
+            self.controls.rule_up,
+            &dialog::with_mnemonic(&lang::get("opt_move_up"), 'U'),
+        );
+        dialog::set_text(
+            self.controls.rule_down,
+            &dialog::with_mnemonic(&lang::get("opt_move_down"), 'D'),
+        );
 
         dialog::set_text(self.controls.lang_label, &lang::get("opt_ui_language"));
         dialog::set_text(self.controls.lang_note, &lang::get("opt_lang_note"));
@@ -853,6 +941,7 @@ impl OptionsState {
                 let _ = InvalidateRect(combo, None, true);
             }
         }
+        self.apply_list_colors();
     }
 
     fn refresh_theme(&mut self) {
@@ -870,6 +959,321 @@ impl OptionsState {
         self.swatch_brush = unsafe {
             windows::Win32::Graphics::Gdi::CreateSolidBrush(COLORREF(self.cfg.pin_color))
         };
+    }
+
+    // --- Auto-Pin rules ---
+
+    /// One-time list view setup: full-row selection and the single column
+    /// that carries the rule summary.
+    fn setup_rules_list(&mut self) {
+        let list = self.controls.rules_list;
+        if list.is_invalid() {
+            return;
+        }
+        unsafe {
+            let flags = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
+            SendMessageW(
+                list,
+                LVM_SETEXTENDEDLISTVIEWSTYLE,
+                WPARAM(flags as usize),
+                LPARAM(flags as isize),
+            );
+            let mut header = dialog::wide("");
+            let mut column = LVCOLUMNW {
+                mask: LVCOLUMNW_MASK(LVCF_TEXT.0 | LVCF_WIDTH.0),
+                cx: dialog::scale(230, self.host.dpi),
+                pszText: PWSTR(header.as_mut_ptr()),
+                ..Default::default()
+            };
+            SendMessageW(
+                list,
+                LVM_INSERTCOLUMNW,
+                WPARAM(0),
+                LPARAM(&mut column as *mut _ as isize),
+            );
+        }
+        self.apply_list_colors();
+    }
+
+    /// The list paints itself, so its colours come from messages instead of
+    /// the dialog's `WM_CTLCOLOR*` brushes.
+    fn apply_list_colors(&self) {
+        let list = self.controls.rules_list;
+        if list.is_invalid() {
+            return;
+        }
+        let palette = self.host.brushes.palette;
+        unsafe {
+            SendMessageW(
+                list,
+                LVM_SETBKCOLOR,
+                WPARAM(0),
+                LPARAM(palette.control_bg as isize),
+            );
+            SendMessageW(
+                list,
+                LVM_SETTEXTCOLOR,
+                WPARAM(0),
+                LPARAM(palette.text as isize),
+            );
+            SendMessageW(
+                list,
+                LVM_SETTEXTBKCOLOR,
+                WPARAM(0),
+                LPARAM(palette.control_bg as isize),
+            );
+            let _ = InvalidateRect(list, None, true);
+        }
+    }
+
+    /// Keep the single column as wide as the control after a DPI change.
+    fn fit_rule_list(&self) {
+        let list = self.controls.rules_list;
+        if list.is_invalid() {
+            return;
+        }
+        unsafe {
+            SendMessageW(
+                list,
+                LVM_SETCOLUMNWIDTH,
+                WPARAM(0),
+                LPARAM(dialog::scale(230, self.host.dpi) as isize),
+            );
+        }
+    }
+
+    /// Rebuild the list from `cfg.autopin_rules`.  The list is a view: the
+    /// configuration stays the source of truth, so reordering or deleting is
+    /// done on the vector and the list is repopulated.
+    fn refresh_rules(&mut self) {
+        let list = self.controls.rules_list;
+        if list.is_invalid() {
+            return;
+        }
+        unsafe {
+            SendMessageW(list, WM_SETREDRAW, WPARAM(0), LPARAM(0));
+            SendMessageW(list, LVM_DELETEALLITEMS, WPARAM(0), LPARAM(0));
+        }
+        for (index, rule) in self.cfg.autopin_rules.iter().enumerate() {
+            let marker = if rule.enabled { "\u{2713}" } else { "\u{25A1}" };
+            let mut text = dialog::wide(&format!("{marker}  {}", rule_summary(rule)));
+            let mut item = LVITEMW {
+                mask: LVIF_TEXT,
+                iItem: index as i32,
+                pszText: PWSTR(text.as_mut_ptr()),
+                ..Default::default()
+            };
+            unsafe {
+                SendMessageW(
+                    list,
+                    LVM_INSERTITEMW,
+                    WPARAM(0),
+                    LPARAM(&mut item as *mut _ as isize),
+                );
+            }
+        }
+        unsafe {
+            SendMessageW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0));
+            let _ = InvalidateRect(list, None, true);
+        }
+        self.update_rule_buttons();
+    }
+
+    fn selected_rule_indices(&self) -> Vec<usize> {
+        let list = self.controls.rules_list;
+        let mut selected = Vec::new();
+        if list.is_invalid() {
+            return selected;
+        }
+        let mut index: i32 = -1;
+        loop {
+            let next = unsafe {
+                SendMessageW(
+                    list,
+                    LVM_GETNEXTITEM,
+                    WPARAM(index as isize as usize),
+                    LPARAM(LVNI_SELECTED as isize),
+                )
+            }
+            .0 as i32;
+            if next < 0 {
+                break;
+            }
+            selected.push(next as usize);
+            index = next;
+        }
+        selected
+    }
+
+    fn select_rules(&self, indices: &[usize]) {
+        let list = self.controls.rules_list;
+        if list.is_invalid() {
+            return;
+        }
+        let mut clear = LVITEMW {
+            stateMask: LVIS_SELECTED,
+            state: LIST_VIEW_ITEM_STATE_FLAGS(0),
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(
+                list,
+                LVM_SETITEMSTATE,
+                WPARAM((-1isize) as usize),
+                LPARAM(&mut clear as *mut _ as isize),
+            );
+            for (position, index) in indices.iter().enumerate() {
+                let mut item = LVITEMW {
+                    stateMask: LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0),
+                    state: if position == 0 {
+                        LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0)
+                    } else {
+                        LVIS_SELECTED
+                    },
+                    ..Default::default()
+                };
+                SendMessageW(
+                    list,
+                    LVM_SETITEMSTATE,
+                    WPARAM(*index),
+                    LPARAM(&mut item as *mut _ as isize),
+                );
+                if position == 0 {
+                    SendMessageW(list, LVM_ENSUREVISIBLE, WPARAM(*index), LPARAM(0));
+                }
+            }
+        }
+    }
+
+    fn update_rule_buttons(&self) {
+        let selected = self.selected_rule_indices();
+        let count = self.cfg.autopin_rules.len();
+        let first = selected.first().copied().unwrap_or(usize::MAX);
+        let last = selected.last().copied().unwrap_or(usize::MAX);
+        unsafe {
+            let _ = EnableWindow(self.controls.rule_edit, selected.len() == 1);
+            let _ = EnableWindow(self.controls.rule_remove, !selected.is_empty());
+            let _ = EnableWindow(self.controls.rule_up, !selected.is_empty() && first > 0);
+            let _ = EnableWindow(
+                self.controls.rule_down,
+                !selected.is_empty() && last + 1 < count,
+            );
+        }
+    }
+
+    fn add_rule(&mut self) {
+        let rule = AutoPinRule::default();
+        if let Some(edited) = rule_edit::show(self.host.dlg, &rule) {
+            self.cfg.autopin_rules.push(edited);
+            let index = self.cfg.autopin_rules.len() - 1;
+            self.refresh_rules();
+            self.select_rules(&[index]);
+        }
+    }
+
+    fn edit_rule(&mut self, index: usize) {
+        let Some(rule) = self.cfg.autopin_rules.get(index).cloned() else {
+            return;
+        };
+        if let Some(edited) = rule_edit::show(self.host.dlg, &rule) {
+            if let Some(slot) = self.cfg.autopin_rules.get_mut(index) {
+                *slot = edited;
+            }
+            self.refresh_rules();
+            self.select_rules(&[index]);
+        }
+    }
+
+    fn remove_rules(&mut self) {
+        let mut selected = self.selected_rule_indices();
+        if selected.is_empty() {
+            return;
+        }
+        selected.sort_unstable();
+        let anchor = selected[0];
+        for index in selected.iter().rev() {
+            if *index < self.cfg.autopin_rules.len() {
+                self.cfg.autopin_rules.remove(*index);
+            }
+        }
+        self.refresh_rules();
+        let count = self.cfg.autopin_rules.len();
+        if count > 0 {
+            self.select_rules(&[anchor.min(count - 1)]);
+        }
+    }
+
+    fn move_rules(&mut self, up: bool) {
+        let selected = self.selected_rule_indices();
+        let count = self.cfg.autopin_rules.len();
+        if selected.is_empty() {
+            return;
+        }
+        let moved: Vec<usize> = if up {
+            if selected[0] == 0 {
+                return;
+            }
+            for index in selected.iter().copied() {
+                self.cfg.autopin_rules.swap(index - 1, index);
+            }
+            selected.iter().map(|index| index - 1).collect()
+        } else {
+            if selected.last() == Some(&(count - 1)) {
+                return;
+            }
+            for index in selected.iter().rev().copied() {
+                self.cfg.autopin_rules.swap(index, index + 1);
+            }
+            selected.iter().map(|index| index + 1).collect()
+        };
+        self.refresh_rules();
+        self.select_rules(&moved);
+    }
+
+    fn toggle_rule(&mut self, index: usize) {
+        if let Some(rule) = self.cfg.autopin_rules.get_mut(index) {
+            rule.enabled = !rule.enabled;
+            self.refresh_rules();
+            self.select_rules(&[index]);
+        }
+    }
+
+    fn handle_rules_notify(&mut self, lparam: LPARAM) {
+        let header = unsafe { &*(lparam.0 as *const NMHDR) };
+        match header.code {
+            NM_CLICK => {
+                let item = unsafe { &*(lparam.0 as *const NMITEMACTIVATE) };
+                if item.iItem >= 0 && item.ptAction.x <= dialog::scale(28, self.host.dpi) {
+                    self.toggle_rule(item.iItem as usize);
+                }
+            }
+            LVN_KEYDOWN => {
+                let key = unsafe { &*(lparam.0 as *const NMLVKEYDOWN) };
+                if key.wVKey == 0x20 {
+                    let list = self.controls.rules_list;
+                    let focused = unsafe {
+                        SendMessageW(
+                            list,
+                            LVM_GETNEXTITEM,
+                            WPARAM((-1isize) as usize),
+                            LPARAM((LVNI_FOCUSED | LVNI_SELECTED) as isize),
+                        )
+                    }
+                    .0 as i32;
+                    if focused >= 0 {
+                        self.toggle_rule(focused as usize);
+                    }
+                }
+            }
+            LVN_ITEMCHANGED => self.update_rule_buttons(),
+            NM_DBLCLK => {
+                let item = unsafe { &*(lparam.0 as *const NMITEMACTIVATE) };
+                if item.iItem >= 0 {
+                    self.edit_rule(item.iItem as usize);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn show_page(&mut self, page: i32) {
@@ -955,12 +1359,16 @@ impl OptionsState {
         p(self.controls.hk_hint, 28, 186, 364, 44);
 
         p(self.controls.autopin_enable, 28, 46, 360, 22);
-        p(self.controls.group_autopin, 18, 76, 384, 104);
-        p(self.controls.autopin_delay_label, 28, 98, 132, 22);
-        p(self.controls.autopin_delay_edit, 168, 96, 80, 24);
-        p(self.controls.autopin_delay_spin, 248, 96, 20, 24);
-        p(self.controls.autopin_rules, 28, 132, 364, 22);
-        p(self.controls.autopin_hint, 28, 186, 364, 58);
+        p(self.controls.autopin_delay_label, 28, 74, 104, 22);
+        p(self.controls.autopin_delay_edit, 136, 72, 70, 24);
+        p(self.controls.autopin_delay_spin, 206, 72, 20, 24);
+        p(self.controls.rules_list, 28, 104, 258, 118);
+        p(self.controls.rule_add, 294, 104, 76, 20);
+        p(self.controls.rule_edit, 294, 126, 76, 20);
+        p(self.controls.rule_remove, 294, 148, 76, 20);
+        p(self.controls.rule_up, 294, 170, 76, 20);
+        p(self.controls.rule_down, 294, 192, 76, 20);
+        p(self.controls.autopin_hint, 28, 228, 364, 52);
 
         p(self.controls.lang_label, 28, 60, 136, 22);
         p(self.controls.lang_combo, 168, 58, 220, 200);
@@ -1019,6 +1427,28 @@ impl OptionsState {
                         let _ = InvalidateRect(self.controls.swatch, None, true);
                     }
                 }
+                true
+            }
+            IDC_RULE_ADD => {
+                self.add_rule();
+                true
+            }
+            IDC_RULE_EDIT => {
+                if let Some(index) = self.selected_rule_indices().first().copied() {
+                    self.edit_rule(index);
+                }
+                true
+            }
+            IDC_RULE_REMOVE => {
+                self.remove_rules();
+                true
+            }
+            IDC_RULE_UP => {
+                self.move_rules(true);
+                true
+            }
+            IDC_RULE_DOWN => {
+                self.move_rules(false);
                 true
             }
             _ => false,
@@ -1291,7 +1721,9 @@ unsafe extern "system" fn options_proc(
         }
         WM_NOTIFY => {
             let hdr = &*(lparam.0 as *const NMHDR);
-            if hdr.code == TCN_SELCHANGE {
+            if hdr.idFrom == IDC_RULE_LIST as usize {
+                state.handle_rules_notify(lparam);
+            } else if hdr.code == TCN_SELCHANGE {
                 let index =
                     SendMessageW(state.controls.tab, TCM_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
                 state.show_page(index);
@@ -1302,7 +1734,11 @@ unsafe extern "system" fn options_proc(
             let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
             match item.CtlID as i32 {
                 IDC_TAB => state.draw_tab_item(item),
-                id if id == dialog::IDOK || id == IDCANCEL || id == IDC_CHANGE_COLOR => {
+                id if id == dialog::IDOK
+                    || id == IDCANCEL
+                    || id == IDC_CHANGE_COLOR
+                    || (IDC_RULE_ADD..=IDC_RULE_DOWN).contains(&id) =>
+                {
                     let text = dialog::window_text(item.hwndItem);
                     dialog::draw_push_button(
                         item.hDC,
@@ -1348,9 +1784,11 @@ unsafe extern "system" fn options_proc(
             let hdc = HDC(wparam.0 as *mut c_void);
             let control = HWND(lparam.0 as *mut c_void);
             let palette = state.host.brushes.palette;
-            let is_push = control == state.controls.ok
-                || control == state.controls.cancel
-                || control == state.controls.change_color;
+            let id = unsafe { GetDlgCtrlID(control) };
+            let is_push = id == dialog::IDOK
+                || id == IDCANCEL
+                || id == IDC_CHANGE_COLOR
+                || (IDC_RULE_ADD..=IDC_RULE_DOWN).contains(&id);
             if is_push {
                 state
                     .host
@@ -1366,6 +1804,34 @@ unsafe extern "system" fn options_proc(
 }
 
 // --- Helpers ---
+
+/// Text shown for one rule in the Auto-Pin list: the description when the
+/// user wrote one, otherwise a summary of the patterns it matches.
+fn rule_summary(rule: &AutoPinRule) -> String {
+    if !rule.description.trim().is_empty() {
+        return rule.description.clone();
+    }
+    let mut parts = Vec::new();
+    if !rule.title_pattern.is_empty() {
+        parts.push(format!(
+            "{} ~ {}",
+            lang::get("opt_rule_title"),
+            rule.title_pattern
+        ));
+    }
+    if !rule.class_pattern.is_empty() {
+        parts.push(format!(
+            "{} ~ {}",
+            lang::get("opt_rule_class"),
+            rule.class_pattern
+        ));
+    }
+    if parts.is_empty() {
+        lang::get("opt_rule_no_pattern")
+    } else {
+        parts.join(" / ")
+    }
+}
 
 fn language_label(index: i32) -> String {
     match index {
@@ -2596,6 +3062,32 @@ mod tests {
         assert_eq!(language_code(0), "");
         assert_eq!(language_code(1), "en");
         assert_eq!(language_code(2), "zh-CN");
+    }
+
+    #[test]
+    fn rule_summary_prefers_the_description() {
+        lang::set_language("en");
+        let rule = AutoPinRule {
+            description: "Notepad".to_string(),
+            title_pattern: "*".to_string(),
+            ..AutoPinRule::default()
+        };
+        assert_eq!(rule_summary(&rule), "Notepad");
+    }
+
+    #[test]
+    fn rule_summary_falls_back_to_the_patterns() {
+        lang::set_language("en");
+        let rule = AutoPinRule {
+            title_pattern: "Doc - *".to_string(),
+            class_pattern: "Notepad".to_string(),
+            ..AutoPinRule::default()
+        };
+        let summary = rule_summary(&rule);
+        assert!(summary.contains("Doc - *"));
+        assert!(summary.contains("Notepad"));
+        assert!(summary.contains("Window Title"));
+        assert!(summary.contains("Window Class"));
     }
 
     #[test]
