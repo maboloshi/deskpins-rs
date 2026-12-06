@@ -40,7 +40,7 @@ scoop install scoop-private/deskpins
 
 ### 便携版
 
-从 [Releases](https://github.com/maboloshi/deskpins-rs/releases) 下载 `DeskPins-v2.0.0-win-x64.zip`，解压到任意目录，运行 `DeskPins.exe`。除 `%APPDATA%\DeskPins\` 和（仅在开启时写入的）开机启动注册表值外，不向系统写入任何东西。
+从 [Releases](https://github.com/maboloshi/deskpins-rs/releases) 下载 `DeskPins-v2.0.0-win-x64.zip`，解压到任意目录，运行 `DeskPins.exe`。设置保存在 `%APPDATA%\DeskPins\`；不会向系统安装任何组件。
 
 ## 使用
 

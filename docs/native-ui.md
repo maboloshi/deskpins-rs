@@ -105,8 +105,8 @@ the pin engine on its own worker thread.  No GUI framework is involved.
   constraint on that field"; a rule whose title and class patterns are both
   empty never matches.  The Auto-Pin path goes through the same checks as a
   manual click — already pinned, desktop, taskbar — but skips silently instead
-  of showing a message box.  The rule editor still has no UI; rules live in
-  `config.json` (see Known limitations).
+of showing a message box.  Rules are edited in the Options dialog and stored in
+`config.json`.
 
 ## Dialogs
 

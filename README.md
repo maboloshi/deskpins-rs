@@ -66,8 +66,8 @@ scoop install scoop-private/deskpins
 
 Download `DeskPins-v2.0.0-win-x64.zip` from the
 [releases page](https://github.com/maboloshi/deskpins-rs/releases), extract it
-anywhere, and run `DeskPins.exe`. Nothing is written outside
-`%APPDATA%\DeskPins\` and the startup registry value (only if you enable it).
+anywhere, and run `DeskPins.exe`. Settings are kept in `%APPDATA%\DeskPins\`;
+nothing is installed system-wide.
 
 ## Usage
 
