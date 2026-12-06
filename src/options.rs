@@ -5,9 +5,11 @@ use std::ffi::c_void;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect,
-    DrawTextW, EndPaint, FillRect, HBRUSH, HDC, HFONT, InvalidateRect, PAINTSTRUCT, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, CreatePen, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
+    DeleteObject, DrawFocusRect, DrawTextW, EndPaint, FillRect, GetDC, GetTextMetricsW,
+    GetWindowDC, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, PAINTSTRUCT,
+    PS_SOLID, ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TEXTMETRICW,
+    TRANSPARENT,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
@@ -15,21 +17,24 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
 use windows::Win32::UI::Controls::{
-    BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, HKCOMB_NONE, HKM_GETHOTKEY, HKM_SETHOTKEY,
-    HKM_SETRULES, HOTKEY_CLASS, HOTKEYF_ALT, HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_SELECTED,
-    TCIF_TEXT, TCITEMW, TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL,
-    TCM_SETITEMSIZE, TCM_SETITEMW, TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
+    BST_CHECKED, BST_UNCHECKED, COMBOBOXINFO, DRAWITEMSTRUCT, EM_SETMARGINS, GetComboBoxInfo,
+    HKCOMB_NONE, HKM_GETHOTKEY, HKM_SETHOTKEY, HKM_SETRULES, HOTKEY_CLASS, HOTKEYF_ALT,
+    HOTKEYF_CONTROL, HOTKEYF_SHIFT, NMHDR, ODS_FOCUS, ODS_SELECTED, TCIF_TEXT, TCITEMW,
+    TCM_GETCURSEL, TCM_GETITEMRECT, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMSIZE, TCM_SETITEMW,
+    TCN_SELCHANGE, UDM_SETBUDDY, UDM_SETPOS32, UDM_SETRANGE32,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, CB_ADDSTRING, CB_GETCURSEL, CB_GETLBTEXT, CB_RESETCONTENT,
-    CB_SETCURSEL, CallWindowProcW, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt,
-    GetParent, GetWindowLongPtrW, HWND_BOTTOM, HWND_TOP, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetDlgItemInt, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETFONT,
-    WM_INITDIALOG, WM_KILLFOCUS, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETTINGCHANGE,
+    CB_SETCURSEL, CB_SETITEMHEIGHT, CallWindowProcW, EC_LEFTMARGIN, EC_RIGHTMARGIN, GWL_EXSTYLE,
+    GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetDlgItemInt, GetParent, GetWindowLongPtrW,
+    GetWindowRect, HTCLIENT, HWND_BOTTOM, HWND_TOP, NCCALCSIZE_PARAMS, SW_SHOW, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetDlgItemInt,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
+    WM_ERASEBKGND, WM_GETFONT, WM_INITDIALOG, WM_KILLFOCUS, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_NCPAINT, WM_NOTIFY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE, WS_EX_CLIENTEDGE,
 };
 use windows::core::PCWSTR;
 
@@ -137,6 +142,8 @@ struct OptionsState {
     result: Option<Config>,
     dpi: u32,
     font: HFONT,
+    combo_font: HFONT,
+    icon_font: HFONT,
     brushes: Brushes,
     swatch_brush: HBRUSH,
     controls: Controls,
@@ -151,6 +158,8 @@ impl OptionsState {
             result: None,
             dpi: 96,
             font: HFONT::default(),
+            combo_font: HFONT::default(),
+            icon_font: HFONT::default(),
             brushes: Brushes::new(Palette::current()),
             swatch_brush: HBRUSH::default(),
             controls: Controls::default(),
@@ -163,12 +172,22 @@ impl OptionsState {
             return;
         }
         self.dpi = dpi.max(96);
-        let old = self.font;
+        let old = (self.font, self.combo_font, self.icon_font);
         self.font = dialog::create_ui_font(self.dpi, false);
+        self.combo_font = dialog::create_combo_font(self.dpi);
+        self.icon_font = dialog::create_icon_font(self.dpi);
         for control in self.all_controls() {
             dialog::set_font(control, self.font);
         }
-        dialog::destroy_font(old);
+        for combo in [self.controls.lang_combo, self.controls.size_combo] {
+            dialog::set_font(combo, self.combo_font);
+        }
+        for edit in [self.controls.track_edit, self.controls.autopin_delay_edit] {
+            unsafe { apply_edit_margins(edit, self.dpi) };
+        }
+        dialog::destroy_font(old.0);
+        dialog::destroy_font(old.1);
+        dialog::destroy_font(old.2);
     }
 
     fn all_controls(&self) -> Vec<HWND> {
@@ -286,7 +305,7 @@ impl OptionsState {
         c.track_edit = mk(
             edit,
             "",
-            dialog::WS_TABSTOP | dialog::WS_BORDER | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
+            dialog::WS_TABSTOP | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
             IDC_TRACK_EDIT,
             136,
             90,
@@ -480,7 +499,7 @@ impl OptionsState {
         c.autopin_delay_edit = mk(
             edit,
             "",
-            dialog::WS_TABSTOP | dialog::WS_BORDER | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
+            dialog::WS_TABSTOP | dialog::ES_NUMBER | dialog::ES_AUTOHSCROLL,
             IDC_AUTOPIN_DELAY_EDIT,
             168,
             96,
@@ -606,6 +625,33 @@ impl OptionsState {
             install_hotkey_paint(self.controls.hk_toggle);
             install_combo_paint(self.controls.lang_combo);
             install_combo_paint(self.controls.size_combo);
+            install_tab_paint(self.controls.tab);
+            for group in [
+                self.controls.group_pin,
+                self.controls.group_tray,
+                self.controls.group_system,
+                self.controls.group_hotkeys,
+                self.controls.group_autopin,
+            ] {
+                install_groupbox_paint(group);
+            }
+            install_edit_paint(self.controls.track_edit);
+            install_edit_paint(self.controls.autopin_delay_edit);
+            install_updown_paint(self.controls.track_spin);
+            install_updown_paint(self.controls.autopin_delay_spin);
+            // Combo boxes and their dropdown lists get a CJK-capable face;
+            // the dialog's Segoe UI leaves the drop list to a legacy bitmap
+            // font (see `dialog::create_combo_font`).
+            for combo in [self.controls.lang_combo, self.controls.size_combo] {
+                dialog::set_font(combo, self.combo_font);
+            }
+            for button in [
+                self.controls.ok,
+                self.controls.cancel,
+                self.controls.change_color,
+            ] {
+                dialog::install_button_hover(button);
+            }
         }
         self.set_tab_items();
         self.load_values();
@@ -890,7 +936,19 @@ impl OptionsState {
             );
         }
         self.fit_tab_width();
-        p(self.controls.panel, 10, 38, 400, 242);
+        // The panel paints the tab body.  `fit_tab_width` may widen the tab
+        // past the 400-DLU design width, and the tab paints the uncovered
+        // remainder with the classic light body colour, so cover the whole
+        // tab client instead of a fixed 398-DLU rectangle.
+        let mut tab_rect = RECT::default();
+        let _ = unsafe { GetWindowRect(self.controls.tab, &mut tab_rect) };
+        dialog::place(
+            self.controls.panel,
+            s(10),
+            s(38),
+            (tab_rect.right - tab_rect.left).max(s(400)),
+            s(242),
+        );
 
         p(self.controls.group_pin, 18, 44, 384, 108);
         p(self.controls.color_label, 28, 62, 104, 22);
@@ -985,20 +1043,56 @@ impl OptionsState {
     }
 
     fn draw_tab_item(&self, item: &DRAWITEMSTRUCT) {
-        let palette = self.brushes.palette;
-        let _font = dialog::ControlFont::select(item.hwndItem, item.hDC);
         let index = item.itemID as i32;
         if !(0..4).contains(&index) {
-            dialog::fill_solid(item.hDC, &item.rcItem, palette.window_bg);
+            dialog::fill_solid(item.hDC, &item.rcItem, self.brushes.palette.window_bg);
             return;
         }
         let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
+        let focused = item.itemState.0 & ODS_FOCUS.0 != 0;
+        self.paint_tab_item(
+            item.hwndItem,
+            item.hDC,
+            &item.rcItem,
+            index,
+            selected,
+            focused,
+        );
+    }
+
+    /// Draw one tab header.  The control itself is painted by `paint_tab`, which
+    /// replaces the classic item frames (white in dark mode) entirely.
+    fn paint_tab_item(
+        &self,
+        tab: HWND,
+        hdc: HDC,
+        item: &RECT,
+        index: i32,
+        selected: bool,
+        focused: bool,
+    ) {
+        let palette = self.brushes.palette;
+        let dpi = self.dpi;
+        let _font = dialog::ControlFont::select(tab, hdc);
         let background = if selected {
             palette.window_bg
         } else {
             palette.button_bg
         };
-        dialog::fill_solid(item.hDC, &item.rcItem, background);
+        dialog::fill_solid(hdc, item, background);
+        outline_rect(hdc, item, palette.border);
+        if selected {
+            // Win11-style accent underline on the active tab.
+            let width = (item.right - item.left) * 3 / 5;
+            let cx = (item.left + item.right) / 2;
+            let bar = RECT {
+                left: cx - width / 2,
+                top: item.bottom - dialog::scale(3, dpi).max(2),
+                right: cx + width / 2,
+                bottom: item.bottom,
+            };
+            dialog::fill_solid(hdc, &bar, palette.accent);
+        }
         let labels = [
             lang::get("opt_pins"),
             lang::get("opt_autopin"),
@@ -1007,18 +1101,34 @@ impl OptionsState {
         ];
         let mut text = dialog::wide(&labels[index as usize]);
         let text_len = text.len().saturating_sub(1);
-        let mut rect = item.rcItem;
-        rect.left += 4;
-        rect.right -= 4;
+        let mut rect = *item;
+        rect.left += dialog::scale(4, dpi);
+        rect.right -= dialog::scale(4, dpi);
         unsafe {
-            SetTextColor(item.hDC, COLORREF(palette.text));
-            SetBkMode(item.hDC, TRANSPARENT);
+            SetTextColor(
+                hdc,
+                COLORREF(if selected {
+                    palette.text
+                } else {
+                    palette.secondary_text
+                }),
+            );
+            SetBkMode(hdc, TRANSPARENT);
             let _ = DrawTextW(
-                item.hDC,
+                hdc,
                 &mut text[..text_len],
                 &mut rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
+            if focused {
+                let mut focus = *item;
+                let inset = dialog::scale(3, dpi);
+                focus.left += inset;
+                focus.top += inset;
+                focus.right -= inset;
+                focus.bottom -= inset;
+                let _ = DrawFocusRect(hdc, &focus);
+            }
         }
     }
 
@@ -1102,6 +1212,8 @@ impl Drop for OptionsState {
             }
         }
         dialog::destroy_font(self.font);
+        dialog::destroy_font(self.combo_font);
+        dialog::destroy_font(self.icon_font);
     }
 }
 
@@ -1180,6 +1292,8 @@ unsafe extern "system" fn options_proc(
         state.dlg = dlg;
         state.dpi = GetDpiForWindow(dlg).max(96);
         state.font = dialog::create_ui_font(state.dpi, false);
+        state.combo_font = dialog::create_combo_font(state.dpi);
+        state.icon_font = dialog::create_icon_font(state.dpi);
         state.recreate_swatch();
         state.create_controls();
         state.layout();
@@ -1526,6 +1640,606 @@ fn set_startup(enable: bool) -> bool {
     }
 }
 
+// --- Tab header painting ---
+
+unsafe fn install_tab_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, tab_paint_proc as *const () as isize);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+}
+
+unsafe extern "system" fn tab_paint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize };
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, WndProc>(previous) })
+    };
+
+    match msg {
+        // The classic control paints its item frames with the light system
+        // colours; those frames are drawn outside `WM_DRAWITEM`, so the only
+        // way to get rid of them is to paint the header ourselves.
+        WM_ERASEBKGND => {
+            if let Some(state) = options_state(hwnd) {
+                let hdc = HDC(wparam.0 as *mut c_void);
+                let mut rect = RECT::default();
+                if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
+                    unsafe { FillRect(hdc, &rect, state.brushes.window()) };
+                }
+            }
+            LRESULT(1)
+        }
+        WM_PAINT => {
+            unsafe { paint_tab(hwnd) };
+            LRESULT(0)
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+            let _ = unsafe { InvalidateRect(hwnd, None, false) };
+            result
+        }
+        _ => unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) },
+    }
+}
+
+unsafe fn paint_tab(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+    paint_tab_to(hwnd, hdc, state);
+    let _ = unsafe { EndPaint(hwnd, &paint) };
+}
+
+fn paint_tab_to(hwnd: HWND, hdc: HDC, state: &OptionsState) {
+    let mut client = RECT::default();
+    if unsafe { GetClientRect(hwnd, &mut client) }.is_err() {
+        return;
+    }
+    dialog::fill_solid(hdc, &client, state.brushes.palette.window_bg);
+
+    let current = unsafe { SendMessageW(hwnd, TCM_GETCURSEL, WPARAM(0), LPARAM(0)) }.0 as i32;
+    let focused = unsafe { GetFocus() } == hwnd;
+    for index in 0..4usize {
+        let mut item = RECT::default();
+        let ok = unsafe {
+            SendMessageW(
+                hwnd,
+                TCM_GETITEMRECT,
+                WPARAM(index),
+                LPARAM(&mut item as *mut _ as isize),
+            )
+            .0
+        };
+        if ok == 0 {
+            continue;
+        }
+        state.paint_tab_item(
+            hwnd,
+            hdc,
+            &item,
+            index as i32,
+            current == index as i32,
+            focused && current == index as i32,
+        );
+    }
+}
+
+// --- Group box painting ---
+
+unsafe fn install_groupbox_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(
+        hwnd,
+        GWLP_WNDPROC,
+        groupbox_paint_proc as *const () as isize,
+    );
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+}
+
+unsafe extern "system" fn groupbox_paint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize };
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, WndProc>(previous) })
+    };
+
+    match msg {
+        // The classic frame is drawn with the light system colours; the
+        // dialog proc paints the whole frame instead.
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            unsafe { paint_groupbox(hwnd) };
+            LRESULT(0)
+        }
+        _ => unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) },
+    }
+}
+
+unsafe fn paint_groupbox(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let palette = state.brushes.palette;
+    let dpi = state.dpi;
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+    let _font = dialog::ControlFont::select(hwnd, hdc);
+    let mut rect = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        let _ = unsafe { EndPaint(hwnd, &paint) };
+        return;
+    }
+
+    dialog::fill_solid(hdc, &rect, palette.window_bg);
+
+    let top = dialog::scale(8, dpi).min(rect.bottom - rect.top - 1).max(0);
+    let border = palette.border;
+    let edge = dialog::scale(1, dpi).max(1);
+    dialog::fill_solid(
+        hdc,
+        &RECT {
+            left: rect.left,
+            top,
+            right: rect.right,
+            bottom: top + edge,
+        },
+        border,
+    );
+    dialog::fill_solid(
+        hdc,
+        &RECT {
+            left: rect.left,
+            top: rect.bottom - edge,
+            right: rect.right,
+            bottom: rect.bottom,
+        },
+        border,
+    );
+    dialog::fill_solid(
+        hdc,
+        &RECT {
+            left: rect.left,
+            top: top + edge,
+            right: rect.left + edge,
+            bottom: rect.bottom - edge,
+        },
+        border,
+    );
+    dialog::fill_solid(
+        hdc,
+        &RECT {
+            left: rect.right - edge,
+            top: top + edge,
+            right: rect.right,
+            bottom: rect.bottom - edge,
+        },
+        border,
+    );
+
+    let title = dialog::window_text(hwnd);
+    if !title.is_empty() {
+        let mut text = dialog::wide(&title);
+        let len = text.len().saturating_sub(1);
+        let mut measure = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let _ = unsafe {
+            DrawTextW(
+                hdc,
+                &mut text[..len],
+                &mut measure,
+                DT_CALCRECT | DT_LEFT | DT_SINGLELINE,
+            )
+        };
+        let text_w = (measure.right - measure.left).max(0);
+        let text_h = (measure.bottom - measure.top).max(1);
+        let pad = dialog::scale(5, dpi);
+        let mut label = RECT {
+            left: rect.left + dialog::scale(10, dpi),
+            top: top - text_h / 2,
+            right: rect.left + dialog::scale(10, dpi) + text_w + pad * 2,
+            bottom: top + text_h / 2 + text_h % 2,
+        };
+        dialog::fill_solid(hdc, &label, palette.window_bg);
+        label.left += pad;
+        label.right -= pad;
+        unsafe {
+            SetTextColor(hdc, COLORREF(palette.secondary_text));
+            SetBkMode(hdc, TRANSPARENT);
+            let _ = DrawTextW(
+                hdc,
+                &mut text[..len],
+                &mut label,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+    }
+
+    let _ = unsafe { EndPaint(hwnd, &paint) };
+}
+
+// --- Edit field border ---
+
+unsafe fn install_edit_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, edit_border_proc as *const () as isize);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+    // The client area was computed before the subclass existed; ask for the
+    // non-client calculation again so the text band is centred from the start.
+    let _ = SetWindowPos(
+        hwnd,
+        HWND_TOP,
+        0,
+        0,
+        0,
+        0,
+        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+    if let Some(state) = options_state(hwnd) {
+        apply_edit_margins(hwnd, state.dpi);
+    }
+}
+
+/// Inset the text in a numeric field from the frame; the combo box painter
+/// uses the same kind of padding, so both line up.
+unsafe fn apply_edit_margins(hwnd: HWND, dpi: u32) {
+    let left = dialog::scale(7, dpi);
+    let right = dialog::scale(4, dpi);
+    let value = ((right as isize) << 16) | (left as isize & 0xFFFF);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_SETMARGINS,
+            WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize),
+            LPARAM(value),
+        );
+    }
+}
+
+unsafe extern "system" fn edit_border_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize };
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, WndProc>(previous) })
+    };
+
+    match msg {
+        WM_PAINT => {
+            let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+            paint_edit_frame(hwnd);
+            result
+        }
+        WM_NCPAINT => {
+            let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+            paint_edit_frame(hwnd);
+            result
+        }
+        // A single-line edit always draws its text at the top of the client
+        // area.  Shrink the client to one line so the native text, caret and
+        // selection are centred in the taller frame the layout gives the
+        // field, instead of hugging its top edge.
+        WM_NCCALCSIZE => {
+            let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+            if wparam.0 != 0
+                && lparam.0 != 0
+                && let Some(band) = edit_text_height(hwnd)
+            {
+                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                let rect = &mut params.rgrc[0];
+                let height = rect.bottom - rect.top;
+                let inset = (height - band) / 2;
+                if inset > 0 {
+                    rect.top += inset;
+                    rect.bottom -= height - band - inset;
+                }
+            }
+            result
+        }
+        // The client only covers the text line; the whole frame still has to
+        // behave as client area so a click in the strips places the caret.
+        WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            let result = unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) };
+            let _ = unsafe { InvalidateRect(hwnd, None, false) };
+            result
+        }
+        _ => unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Draw a 1px outline just inside `rect`.
+fn outline_rect(hdc: HDC, rect: &RECT, color: u32) {
+    let edge = 1;
+    for line in [
+        RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.top + edge,
+        },
+        RECT {
+            left: rect.left,
+            top: rect.bottom - edge,
+            right: rect.right,
+            bottom: rect.bottom,
+        },
+        RECT {
+            left: rect.left,
+            top: rect.top + edge,
+            right: rect.left + edge,
+            bottom: rect.bottom - edge,
+        },
+        RECT {
+            left: rect.right - edge,
+            top: rect.top + edge,
+            right: rect.right,
+            bottom: rect.bottom - edge,
+        },
+    ] {
+        dialog::fill_solid(hdc, &line, color);
+    }
+}
+
+/// Client and window rectangles of a control, both in client coordinates.
+fn client_and_window(hwnd: HWND) -> Option<(RECT, RECT)> {
+    let mut client = RECT::default();
+    let mut window = RECT::default();
+    unsafe {
+        if GetClientRect(hwnd, &mut client).is_err() || GetWindowRect(hwnd, &mut window).is_err() {
+            return None;
+        }
+    }
+    let size = (window.right - window.left, window.bottom - window.top);
+    Some((
+        client,
+        RECT {
+            left: 0,
+            top: 0,
+            right: size.0,
+            bottom: size.1,
+        },
+    ))
+}
+
+/// Paint the frame of a text field whose client only covers one text line:
+/// the strips above and below the client belong to the window frame, and the
+/// 1 px outline follows the frame rather than the client.
+unsafe fn paint_edit_frame(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let Some((client, window)) = client_and_window(hwnd) else {
+        return;
+    };
+    let hdc = unsafe { GetWindowDC(hwnd) };
+    if hdc.is_invalid() {
+        return;
+    }
+    let color = if unsafe { GetFocus() } == hwnd {
+        state.brushes.palette.accent
+    } else {
+        state.brushes.palette.border
+    };
+    let inset = ((window.bottom - client.bottom) / 2).max(0);
+    for strip in [
+        RECT {
+            left: 0,
+            top: 0,
+            right: window.right,
+            bottom: inset,
+        },
+        RECT {
+            left: 0,
+            top: inset + client.bottom,
+            right: window.right,
+            bottom: window.bottom,
+        },
+    ] {
+        dialog::fill_solid(hdc, &strip, state.brushes.palette.control_bg);
+    }
+    outline_rect(hdc, &window, color);
+    let _ = unsafe { ReleaseDC(hwnd, hdc) };
+}
+
+/// Height of one line in the control's current font.
+unsafe fn edit_text_height(hwnd: HWND) -> Option<i32> {
+    let font =
+        unsafe { HFONT(SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void) };
+    if font.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let hdc = GetDC(hwnd);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let previous = SelectObject(hdc, HGDIOBJ(font.0));
+        let mut metrics = TEXTMETRICW::default();
+        let ok = GetTextMetricsW(hdc, &mut metrics).as_bool();
+        let _ = SelectObject(hdc, previous);
+        let _ = ReleaseDC(hwnd, hdc);
+        ok.then_some(metrics.tmHeight)
+    }
+}
+
+// --- Spin control painting ---
+
+unsafe fn install_updown_paint(hwnd: HWND) {
+    let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, updown_paint_proc as *const () as isize);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+}
+
+unsafe extern "system" fn updown_paint_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let previous = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize };
+    let previous: Option<WndProc> = if previous == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, WndProc>(previous) })
+    };
+
+    match msg {
+        WM_ERASEBKGND => {
+            if let Some(state) = options_state(hwnd) {
+                let hdc = HDC(wparam.0 as *mut c_void);
+                let mut rect = RECT::default();
+                if unsafe { GetClientRect(hwnd, &mut rect) }.is_ok() {
+                    unsafe { FillRect(hdc, &rect, state.brushes.control()) };
+                }
+            }
+            LRESULT(1)
+        }
+        WM_PAINT => {
+            unsafe { paint_updown(hwnd) };
+            LRESULT(0)
+        }
+        _ => unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) },
+    }
+}
+
+unsafe fn paint_updown(hwnd: HWND) {
+    let Some(state) = options_state(hwnd) else {
+        return;
+    };
+    let palette = state.brushes.palette;
+    let dpi = state.dpi;
+    let mut paint = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+    let mut rect = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        let _ = unsafe { EndPaint(hwnd, &paint) };
+        return;
+    }
+
+    dialog::fill_solid(hdc, &rect, palette.control_bg);
+    let edge = dialog::scale(1, dpi).max(1);
+    let border = palette.border;
+    for line in [
+        RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.top + edge,
+        },
+        RECT {
+            left: rect.left,
+            top: rect.bottom - edge,
+            right: rect.right,
+            bottom: rect.bottom,
+        },
+        RECT {
+            left: rect.left,
+            top: rect.top + edge,
+            right: rect.left + edge,
+            bottom: rect.bottom - edge,
+        },
+        RECT {
+            left: rect.right - edge,
+            top: rect.top + edge,
+            right: rect.right,
+            bottom: rect.bottom - edge,
+        },
+    ] {
+        dialog::fill_solid(hdc, &line, border);
+    }
+
+    let mid = (rect.top + rect.bottom) / 2;
+    let upper = RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: mid,
+    };
+    let lower = RECT {
+        left: rect.left,
+        top: mid,
+        right: rect.right,
+        bottom: rect.bottom,
+    };
+    draw_arrow(hdc, state, &upper, true, palette.secondary_text);
+    draw_arrow(hdc, state, &lower, false, palette.secondary_text);
+
+    let _ = unsafe { EndPaint(hwnd, &paint) };
+}
+
+/// Draw one chevron centred in `rect`: the icon face when it is available
+/// (antialiased, like the rest of the dialog), the 1 px polyline otherwise.
+fn draw_arrow(hdc: HDC, state: &OptionsState, rect: &RECT, up: bool, color: u32) {
+    if state.icon_font.is_invalid() {
+        draw_chevron(
+            hdc,
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
+            dialog::scale(3, state.dpi).max(2),
+            dialog::scale(2, state.dpi).max(1),
+            up,
+            color,
+        );
+        return;
+    }
+    let mut glyph = [if up { 0xE70E_u16 } else { 0xE70D_u16 }]; // ChevronUp / ChevronDown
+    let mut area = *rect;
+    unsafe {
+        let previous = SelectObject(hdc, HGDIOBJ(state.icon_font.0));
+        SetTextColor(hdc, COLORREF(color));
+        SetBkMode(hdc, TRANSPARENT);
+        let _ = DrawTextW(
+            hdc,
+            &mut glyph,
+            &mut area,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        let _ = SelectObject(hdc, previous);
+    }
+}
+
+/// Draw a thin up/down chevron.
+fn draw_chevron(hdc: HDC, cx: i32, cy: i32, arm: i32, drop: i32, up: bool, color: u32) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(color));
+        if pen.is_invalid() {
+            return;
+        }
+        let previous = SelectObject(hdc, HGDIOBJ(pen.0));
+        let (start_y, tip_y) = if up {
+            (cy + drop, cy - drop)
+        } else {
+            (cy - drop, cy + drop)
+        };
+        let _ = MoveToEx(hdc, cx - arm, start_y, None);
+        let _ = LineTo(hdc, cx, tip_y);
+        let _ = LineTo(hdc, cx + arm, start_y);
+        let _ = SelectObject(hdc, previous);
+        let _ = DeleteObject(pen);
+    }
+}
+
 // --- Hotkey control painting ---
 
 type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -1533,6 +2247,19 @@ type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 unsafe fn install_hotkey_paint(hwnd: HWND) {
     let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hotkey_paint_proc as *const () as isize);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+    // The hotkey class gives itself a WS_EX_CLIENTEDGE frame; it is painted in
+    // the light system colour, so drop it and draw the palette border instead.
+    let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !(WS_EX_CLIENTEDGE.0 as isize));
+    let _ = SetWindowPos(
+        hwnd,
+        HWND_TOP,
+        0,
+        0,
+        0,
+        0,
+        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
 }
 
 fn options_state(hwnd: HWND) -> Option<&'static OptionsState> {
@@ -1596,10 +2323,11 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     let _ = GetClientRect(hwnd, &mut rect);
     FillRect(hdc, &rect, state.brushes.control());
 
-    let border = if state.brushes.palette.dark {
-        0x5A5A5Au32
+    let focused = GetFocus() == hwnd;
+    let border = if focused {
+        state.brushes.palette.accent
     } else {
-        0xADADADu32
+        state.brushes.palette.border
     };
     let mut line = rect;
     line.bottom = line.top + 1;
@@ -1635,14 +2363,6 @@ unsafe fn paint_hotkey(hwnd: HWND) {
         &mut text_rect,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    if GetFocus() == hwnd {
-        let mut focus = rect;
-        focus.left += dialog::scale(2, state.dpi);
-        focus.top += dialog::scale(2, state.dpi);
-        focus.right -= dialog::scale(2, state.dpi);
-        focus.bottom -= dialog::scale(2, state.dpi);
-        let _ = DrawFocusRect(hdc, &focus);
-    }
     if let Some(previous_font) = previous_font {
         SelectObject(hdc, previous_font);
     }
@@ -1725,6 +2445,42 @@ fn key_name(vk: u32) -> String {
 unsafe fn install_combo_paint(hwnd: HWND) {
     let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, combo_paint_proc as *const () as isize);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
+    apply_combo_list_font(hwnd);
+}
+
+/// Give the drop-down list the same font as the combo box and re-measure its
+/// rows, which the list box measured once with the system font.
+unsafe fn apply_combo_list_font(combo: HWND) {
+    let font =
+        unsafe { HFONT(SendMessageW(combo, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void) };
+    if font.is_invalid() {
+        return;
+    }
+    let mut info = COMBOBOXINFO {
+        cbSize: std::mem::size_of::<COMBOBOXINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetComboBoxInfo(combo, &mut info) }.is_err() || info.hwndList.is_invalid() {
+        return;
+    }
+    unsafe {
+        SendMessageW(
+            info.hwndList,
+            WM_SETFONT,
+            WPARAM(font.0 as usize),
+            LPARAM(1),
+        );
+    }
+    let dpi = options_state(combo).map(|state| state.dpi).unwrap_or(96);
+    let item_height = dialog::scale(20, dpi);
+    unsafe {
+        SendMessageW(
+            combo,
+            CB_SETITEMHEIGHT,
+            WPARAM(0),
+            LPARAM(item_height as isize),
+        );
+    }
 }
 
 unsafe extern "system" fn combo_paint_proc(
@@ -1760,6 +2516,11 @@ unsafe extern "system" fn combo_paint_proc(
             let _ = InvalidateRect(hwnd, None, true);
             result
         }
+        WM_SETFONT => {
+            let result = CallWindowProcW(previous, hwnd, msg, wparam, lparam);
+            apply_combo_list_font(hwnd);
+            result
+        }
         _ => CallWindowProcW(previous, hwnd, msg, wparam, lparam),
     }
 }
@@ -1774,41 +2535,26 @@ unsafe fn paint_combo(hwnd: HWND) {
     let hdc = BeginPaint(hwnd, &mut paint);
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
-    FillRect(hdc, &rect, state.brushes.control());
+    let focused = GetFocus() == hwnd;
+    let border_color = if focused {
+        palette.accent
+    } else {
+        palette.border
+    };
+    dialog::fill_solid(hdc, &rect, palette.window_bg);
+    dialog::fill_round_rect(
+        hdc,
+        &rect,
+        dialog::scale(8, dpi),
+        palette.control_bg,
+        border_color,
+    );
 
     let arrow_width = dialog::scale(20, dpi);
     let mut arrow_rect = rect;
     arrow_rect.left = (rect.right - arrow_width).max(rect.left);
-    FillRect(hdc, &arrow_rect, state.brushes.button());
 
-    let border_color = if palette.dark {
-        0x5A5A5Au32
-    } else {
-        0xADADADu32
-    };
-    draw_field_border(hdc, &rect, border_color);
-    let mut separator = rect;
-    separator.left = arrow_rect.left;
-    separator.right = arrow_rect.left + 1;
-    dialog::fill_solid(hdc, &separator, border_color);
-
-    // Down-pointing chevron.
-    let center_x = (arrow_rect.left + arrow_rect.right) / 2;
-    let center_y = (arrow_rect.top + arrow_rect.bottom) / 2;
-    let step = dialog::scale(3, dpi).max(2);
-    for row in 0..4 {
-        let half = dialog::scale(7, dpi) - row * step;
-        if half <= 0 {
-            break;
-        }
-        let bar = windows::Win32::Foundation::RECT {
-            left: center_x - half,
-            top: center_y - dialog::scale(2, dpi) + row * step,
-            right: center_x + half,
-            bottom: center_y - dialog::scale(2, dpi) + (row + 1) * step,
-        };
-        dialog::fill_solid(hdc, &bar, palette.text);
-    }
+    draw_arrow(hdc, state, &arrow_rect, false, palette.secondary_text);
 
     let index = SendMessageW(hwnd, CB_GETCURSEL, WPARAM(0), LPARAM(0)).0 as i32;
     // Read the selection from the control itself: the dialog has more than one
@@ -1833,40 +2579,33 @@ unsafe fn paint_combo(hwnd: HWND) {
     let mut text_wide = dialog::wide(&text);
     let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = rect;
-    text_rect.left += dialog::scale(6, dpi);
+    text_rect.left += dialog::scale(8, dpi);
     text_rect.right = arrow_rect.left - dialog::scale(2, dpi);
-    SetTextColor(hdc, COLORREF(palette.text));
-    SetBkMode(hdc, TRANSPARENT);
-    let _ = DrawTextW(
-        hdc,
-        &mut text_wide[..text_len],
-        &mut text_rect,
-        DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-    );
-    if GetFocus() == hwnd {
-        let mut focus = rect;
-        focus.left += 2;
-        focus.top += 2;
-        focus.right = arrow_rect.left - 2;
-        focus.bottom -= 2;
-        let _ = DrawFocusRect(hdc, &focus);
+    // The painter owns the whole field, so the font the control holds has to
+    // be selected here; otherwise GDI falls back to the system font.
+    let control_font =
+        unsafe { HFONT(SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void) };
+    let previous_font = unsafe {
+        if control_font.is_invalid() {
+            HGDIOBJ::default()
+        } else {
+            SelectObject(hdc, HGDIOBJ(control_font.0))
+        }
+    };
+    unsafe {
+        SetTextColor(hdc, COLORREF(palette.text));
+        SetBkMode(hdc, TRANSPARENT);
+        let _ = DrawTextW(
+            hdc,
+            &mut text_wide[..text_len],
+            &mut text_rect,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        if !previous_font.is_invalid() {
+            let _ = SelectObject(hdc, previous_font);
+        }
     }
     let _ = EndPaint(hwnd, &paint);
-}
-
-fn draw_field_border(hdc: HDC, rect: &RECT, color: u32) {
-    let mut line = *rect;
-    line.bottom = line.top + 1;
-    dialog::fill_solid(hdc, &line, color);
-    line = *rect;
-    line.top = line.bottom - 1;
-    dialog::fill_solid(hdc, &line, color);
-    line = *rect;
-    line.right = line.left + 1;
-    dialog::fill_solid(hdc, &line, color);
-    line = *rect;
-    line.left = line.right - 1;
-    dialog::fill_solid(hdc, &line, color);
 }
 
 #[cfg(test)]

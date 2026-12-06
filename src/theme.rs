@@ -42,7 +42,15 @@ pub struct Palette {
     pub window_bg: u32,
     pub control_bg: u32,
     pub button_bg: u32,
+    pub button_hover: u32,
+    pub button_pressed: u32,
+    pub border: u32,
+    pub accent: u32,
+    pub accent_pressed: u32,
+    pub accent_text: u32,
     pub text: u32,
+    pub secondary_text: u32,
+    pub disabled_text: u32,
 }
 
 impl Palette {
@@ -55,17 +63,33 @@ impl Palette {
             Self {
                 dark,
                 window_bg: rgb(32, 32, 32),
-                control_bg: rgb(45, 45, 45),
-                button_bg: rgb(56, 56, 56),
+                control_bg: rgb(43, 43, 43),
+                button_bg: rgb(45, 45, 45),
+                button_hover: rgb(51, 51, 51),
+                button_pressed: rgb(42, 42, 42),
+                border: rgb(58, 58, 58),
+                accent: rgb(96, 205, 255),
+                accent_pressed: rgb(76, 178, 226),
+                accent_text: rgb(0, 0, 0),
                 text: rgb(240, 240, 240),
+                secondary_text: rgb(160, 160, 160),
+                disabled_text: rgb(130, 130, 130),
             }
         } else {
             Self {
                 dark,
                 window_bg: rgb(243, 243, 243),
                 control_bg: rgb(255, 255, 255),
-                button_bg: rgb(243, 243, 243),
+                button_bg: rgb(251, 251, 251),
+                button_hover: rgb(246, 246, 246),
+                button_pressed: rgb(238, 238, 238),
+                border: rgb(214, 214, 214),
+                accent: rgb(0, 95, 184),
+                accent_pressed: rgb(0, 78, 152),
+                accent_text: rgb(255, 255, 255),
                 text: rgb(26, 26, 26),
+                secondary_text: rgb(96, 96, 96),
+                disabled_text: rgb(145, 145, 145),
             }
         }
     }

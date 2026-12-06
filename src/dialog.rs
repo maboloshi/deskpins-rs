@@ -8,11 +8,12 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE,
-    DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL, FillRect, GetMonitorInfoW,
-    HBRUSH, HDC, HFONT, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    CLEARTYPE_QUALITY, CreateFontW, CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER,
+    DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawFocusRect, DrawTextW, FW_NORMAL, FillRect, GetDC,
+    GetMonitorInfoW, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PS_SOLID, ReleaseDC, RoundRect,
     SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,22 +23,29 @@ use windows::Win32::UI::Controls::{
     ODS_SELECTED,
 };
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI,
+    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateDialogIndirectParamW, CreateWindowExW, DLGPROC, DLGTEMPLATE, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, IsDialogMessageW, IsWindow,
-    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
-    PostQuitMessage, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
-    WM_GETFONT, WM_SETFONT,
+    CallWindowProcW, CreateDialogIndirectParamW, CreateWindowExW, DLGPROC, DLGTEMPLATE,
+    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GWLP_WNDPROC, GetCursorPos, GetDlgCtrlID,
+    GetMessageW, GetParent, GetWindowLongPtrW, IsDialogMessageW, IsWindow, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW, PostQuitMessage,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WM_GETFONT, WM_SETFONT,
+    WNDPROC,
 };
 use windows::core::PCWSTR;
 
-use crate::theme::{Palette, rgb};
+use crate::theme::Palette;
 
 pub const IDOK: i32 = 1;
 pub const IDCANCEL: i32 = 2;
+
+const DM_GETDEFID: u32 = 0x0400;
+const DC_HASDEFID: u32 = 0x534B;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// `DWLP_USER` on 64-bit Windows (value after DWLP_DLGPROC).
 const DWLP_USER: i32 = if std::mem::size_of::<usize>() == 8 {
@@ -54,7 +62,6 @@ pub const WS_SYSMENU: u32 = 0x0008_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_TABSTOP: u32 = 0x0001_0000;
-pub const WS_BORDER: u32 = 0x0080_0000;
 pub const WS_VSCROLL: u32 = 0x0020_0000;
 
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
@@ -237,6 +244,88 @@ pub fn create_ui_font(dpi: u32, bold: bool) -> HFONT {
             0,
             windows::core::w!("Segoe UI"),
         )
+    }
+}
+
+/// Font for combo boxes and their dropdown lists.
+///
+/// GDI links `Segoe UI` to a CJK face for the text the dialog manager draws,
+/// but a combo box's list box paints through its own DC and falls back to the
+/// legacy bitmap font (`SimSun` on a Chinese system).  Asking for the CJK UI
+/// face directly keeps the list items in the same face as the rest of the
+/// dialog; the face is only requested when the system actually has it.
+pub fn create_combo_font(dpi: u32) -> HFONT {
+    let height = -((9 * dpi as i32 + 36) / 72);
+    unsafe {
+        let font = create_face_font(
+            height,
+            FW_NORMAL.0 as i32,
+            windows::core::w!("Microsoft YaHei UI"),
+        );
+        if face_name(font).is_some_and(|name| name.eq_ignore_ascii_case("Microsoft YaHei UI")) {
+            return font;
+        }
+        destroy_font(font);
+        create_face_font(height, FW_NORMAL.0 as i32, windows::core::w!("Segoe UI"))
+    }
+}
+
+/// Font for the control glyphs (chevrons) drawn by the dialog painters.
+pub fn create_icon_font(dpi: u32) -> HFONT {
+    let height = -scale(8, dpi).max(8);
+    let font = unsafe {
+        create_face_font(
+            height,
+            FW_NORMAL.0 as i32,
+            windows::core::w!("Segoe MDL2 Assets"),
+        )
+    };
+    if face_name(font).is_some_and(|name| name.eq_ignore_ascii_case("Segoe MDL2 Assets")) {
+        font
+    } else {
+        destroy_font(font);
+        HFONT::default()
+    }
+}
+
+unsafe fn create_face_font(height: i32, weight: i32, face: PCWSTR) -> HFONT {
+    unsafe {
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET.0 as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY.0 as u32,
+            0,
+            face,
+        )
+    }
+}
+
+/// Resolve the face GDI actually picked for a font, so a missing family can be
+/// detected instead of rendering in whatever the font mapper substituted.
+fn face_name(font: HFONT) -> Option<String> {
+    if font.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let dc = GetDC(HWND::default());
+        if dc.is_invalid() {
+            return None;
+        }
+        let previous = SelectObject(dc, HGDIOBJ(font.0));
+        let mut buffer = [0u16; 64];
+        let len = GetTextFaceW(dc, Some(&mut buffer));
+        let _ = SelectObject(dc, previous);
+        let _ = ReleaseDC(HWND::default(), dc);
+        (len > 1).then(|| String::from_utf16_lossy(&buffer[..(len as usize - 1).min(buffer.len())]))
     }
 }
 
@@ -507,6 +596,110 @@ pub fn fill_solid(hdc: HDC, rect: &RECT, color: u32) {
     }
 }
 
+/// Fill a rounded rectangle and draw its 1px border.
+///
+/// `diameter` is the corner diameter in device pixels, so callers scale a
+/// 96-DPI value with [`scale`] first.
+pub fn fill_round_rect(hdc: HDC, rect: &RECT, diameter: i32, fill: u32, border: u32) {
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
+    }
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(fill));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(border));
+        let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+        let _ = RoundRect(
+            hdc,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            diameter.max(0),
+            diameter.max(0),
+        );
+        let _ = SelectObject(hdc, old_pen);
+        let _ = SelectObject(hdc, old_brush);
+        let _ = DeleteObject(pen);
+        let _ = DeleteObject(brush);
+    }
+}
+
+/// Whether `control` is the dialog's current default button.
+///
+/// The button style cannot be used: `BS_OWNERDRAW` (0x0B) already has the
+/// `BS_DEFPUSHBUTTON` bit set, so every owner-drawn button would look
+/// "default".  Ask the dialog for its default id instead.
+fn is_default_button(control: HWND) -> bool {
+    unsafe {
+        let parent = GetParent(control).unwrap_or_default();
+        if parent.is_invalid() {
+            return false;
+        }
+        let result = SendMessageW(parent, DM_GETDEFID, WPARAM(0), LPARAM(0)).0 as u32;
+        result >> 16 == DC_HASDEFID && (result & 0xFFFF) as i32 == GetDlgCtrlID(control)
+    }
+}
+
+type ButtonProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+/// Track mouse hover on an owner-drawn button so it can repaint on enter/leave.
+///
+/// The original window procedure lives in `GWLP_USERDATA` with bit 0 reserved
+/// for the hover flag; window procedures are at least 4-byte aligned, so the
+/// bit is free.
+pub fn install_button_hover(hwnd: HWND) {
+    if hwnd.is_invalid() {
+        return;
+    }
+    unsafe {
+        let previous =
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, button_hover_proc as *const () as isize);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous & !1);
+    }
+}
+
+pub fn is_button_hovered(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) & 1) != 0 }
+}
+
+unsafe extern "system" fn button_hover_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    let previous: WNDPROC = if raw & !1 == 0 {
+        None
+    } else {
+        Some(unsafe { std::mem::transmute::<usize, ButtonProc>((raw & !1) as usize) })
+    };
+
+    match msg {
+        WM_MOUSEMOVE if raw & 1 == 0 => unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw | 1);
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut track);
+            let _ = InvalidateRect(hwnd, None, false);
+        },
+        WM_MOUSELEAVE if raw & 1 != 0 => unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw & !1);
+            let _ = InvalidateRect(hwnd, None, false);
+        },
+        _ => {}
+    }
+    unsafe { CallWindowProcW(previous, hwnd, msg, wparam, lparam) }
+}
+
 /// Owner-drawn push button used in both dialogs.
 pub fn draw_push_button(
     hdc: HDC,
@@ -520,53 +713,38 @@ pub fn draw_push_button(
     let focused = item_state & ODS_FOCUS.0 != 0;
     let selected = item_state & ODS_SELECTED.0 != 0;
     let disabled = item_state & ODS_DISABLED.0 != 0;
+    let dpi = unsafe { GetDpiForWindow(control).max(96) };
+    let default = !disabled && is_default_button(control);
+    let hovered = !disabled && !selected && is_button_hovered(control);
 
-    let mut background = palette.button_bg;
-    if disabled {
-        background = palette.window_bg;
-    } else if selected {
-        background = if palette.dark {
-            rgb(70, 70, 70)
+    let (background, border, text_color) = if disabled {
+        (palette.window_bg, palette.border, palette.disabled_text)
+    } else if default {
+        let fill = if selected {
+            palette.accent_pressed
         } else {
-            rgb(220, 220, 220)
+            palette.accent
         };
-    }
-    fill_solid(hdc, rect, background);
-
-    let border = if palette.dark {
-        rgb(110, 110, 110)
+        (fill, fill, palette.accent_text)
+    } else if selected {
+        (palette.button_pressed, palette.border, palette.text)
+    } else if hovered {
+        (palette.button_hover, palette.border, palette.text)
     } else {
-        rgb(173, 173, 173)
+        (palette.button_bg, palette.border, palette.text)
     };
-    let mut line = *rect;
-    line.bottom = line.top + 1;
-    fill_solid(hdc, &line, border);
-    line = *rect;
-    line.top = line.bottom - 1;
-    fill_solid(hdc, &line, border);
-    line = *rect;
-    line.right = line.left + 1;
-    fill_solid(hdc, &line, border);
-    line = *rect;
-    line.left = line.right - 1;
-    fill_solid(hdc, &line, border);
 
-    let text_color = if disabled {
-        if palette.dark {
-            rgb(120, 120, 120)
-        } else {
-            rgb(150, 150, 150)
-        }
-    } else {
-        palette.text
-    };
+    // Clear the corners outside the rounded border with the dialog background.
+    fill_solid(hdc, rect, palette.window_bg);
+    fill_round_rect(hdc, rect, scale(8, dpi), background, border);
+
     let mut text_wide = wide(text);
     let text_len = text_wide.len().saturating_sub(1);
     let mut text_rect = *rect;
-    text_rect.left += 4;
-    text_rect.right -= 4;
+    text_rect.left += scale(6, dpi);
+    text_rect.right -= scale(6, dpi);
     unsafe {
-        SetTextColor(hdc, windows::Win32::Foundation::COLORREF(text_color));
+        SetTextColor(hdc, COLORREF(text_color));
         SetBkMode(hdc, TRANSPARENT);
         let _ = DrawTextW(
             hdc,
@@ -576,10 +754,11 @@ pub fn draw_push_button(
         );
         if focused {
             let mut focus = *rect;
-            focus.left += 4;
-            focus.top += 4;
-            focus.right -= 4;
-            focus.bottom -= 4;
+            let inset = scale(3, dpi);
+            focus.left += inset;
+            focus.top += inset;
+            focus.right -= inset;
+            focus.bottom -= inset;
             let _ = DrawFocusRect(hdc, &focus);
         }
     }

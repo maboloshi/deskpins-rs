@@ -153,6 +153,48 @@ version, pin count and a `SysLink` pointing at the original project.
 - Push buttons, the tab strip, the hotkey controls and the language combo
   are native controls drawn by their parent (`WM_DRAWITEM` / a window
   subclass) so they do not fall back to light system colours.
+- The palette also carries `border`, `hover`, `pressed`, `accent` and
+  `disabled` colours.  Push buttons are rounded, follow the mouse through
+  `TrackMouseEvent(TME_LEAVE)`, and find the default button with
+  `DM_GETDEFID` rather than the button style (an owner-drawn button's style
+  already contains the `BS_DEFPUSHBUTTON` bit).
+- Group boxes and the two `msctls_updown32` spinners are subclassed and
+  painted with the palette border, and the numeric `EDIT` fields drop
+  `WS_BORDER` in favour of the same 1 px outline, which turns accent-coloured
+  while focused.
+- A single-line `EDIT` always draws its text at the top of the client area,
+  so the numeric fields looked top-heavy in their 24-DLU frames.  Their
+  subclass shrinks the client to one line in `WM_NCCALCSIZE` (the text, caret
+  and selection are then centred by the system) and paints the remaining
+  frame strips plus the outline itself with a window DC; the outline follows
+  the frame, not the smaller client.
+- The same fields get `EM_SETMARGINS` padding (`EC_LEFTMARGIN` 7 px at 96 DPI,
+  `EC_RIGHTMARGIN` 4 px) so the value starts at the same distance from the
+  frame as the combo box text instead of touching the left border.
+- The tab header is painted by a tab subclass.  The classic control draws the
+  item frames itself, outside `WM_DRAWITEM`, and in dark mode those frames are
+  white regardless of the control theme, so the subclass fills the header and
+  draws each item (selected tab, accent underline and focus rectangle) from
+  `TCM_GETITEMRECT`/`TCM_GETCURSEL` instead.
+- The hotkey controls give themselves a `WS_EX_CLIENTEDGE` frame in the light
+  system colour; the subclass removes that extended style and draws the same
+  1 px palette border as the text fields.
+- Combo boxes use their own font (`Microsoft YaHei UI`, falling back to
+  `Segoe UI` when the family is missing).  The dialog's `Segoe UI` has no CJK
+  glyphs; the static controls reach a Chinese face through GDI font linking,
+  but the drop-down list paints through its own DC and fell back to the
+  legacy bitmap font, so the items showed up as `SimSun`.  The combo subclass
+  forwards `WM_SETFONT` to the list box (`GetComboBoxInfo`) and re-measures
+  the rows with `CB_SETITEMHEIGHT`, and the painter selects the control font
+  before drawing the closed field.
+- The combo and spinner chevrons are glyphs from `Segoe MDL2 Assets`
+  (`ChevronDown`/`ChevronUp`) instead of a 1 px polyline: GDI lines are
+  aliased, so a thin V looked like a staircase at every scale.  The polyline
+  remains the fallback when the icon face is unavailable.
+- The page panel is sized from the tab control's measured width.  Shrinking
+  the tab to "items + 8 px" left a sliver at its right edge that the classic
+  tab body painted with the light `COLOR_3DFACE`, which showed up as a
+  full-height pale strip in dark mode.
 - The tray popup menu is drawn by the shell, so it needs the process-wide
   opt-in instead: `SetPreferredAppMode` (`ForceDark` / `Default`),
   `AllowDarkModeForWindow` and `FlushMenuThemes`, all undocumented uxtheme
