@@ -2,8 +2,11 @@
 name = "DeskPins"
 version = "2.0.0"
 edition = "2024"
-description = "Pin any window on top — modern Rust rebuild for Windows 11"
+rust-version = "1.85"
+description = "Pin any window on top — a native Win32 rebuild in Rust for Windows 11"
 license = "MIT"
+repository = "https://github.com/maboloshi/deskpins-rs"
+readme = "README.md"
 
 [dependencies]
 windows = { version = "0.58", features = [

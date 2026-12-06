@@ -2,6 +2,19 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
         let mut res = winres::WindowsResource::new();
         res.set_icon("resources/app.ico");
+        // File properties shown by Explorer and the task manager.  The numeric
+        // version needs four parts; the package version has three.
+        let version = env!("CARGO_PKG_VERSION");
+        res.set("ProductName", "DeskPins");
+        res.set("FileDescription", "DeskPins - pin any window on top");
+        res.set("FileVersion", &format!("{version}.0"));
+        res.set("ProductVersion", &format!("{version}.0"));
+        res.set("OriginalFilename", "DeskPins.exe");
+        res.set(
+            "LegalCopyright",
+            "Copyright (c) 2026 DeskPins Rust contributors",
+        );
+        res.set_language(0x0409);
         res.set_manifest(
             r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
