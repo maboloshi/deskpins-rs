@@ -192,7 +192,6 @@ impl OptionsState {
         for edit in [self.controls.track_edit, self.controls.autopin_delay_edit] {
             unsafe { apply_edit_margins(edit, self.host.dpi) };
         }
-        self.fit_rule_list();
         dialog::destroy_font(old.0);
         dialog::destroy_font(old.1);
     }
@@ -1026,19 +1025,23 @@ impl OptionsState {
         }
     }
 
-    /// Keep the single column as wide as the control after a DPI change.
+    /// Size the single column to the control's client width, so the list has
+    /// no blank strip to the right of the text.  The client width already
+    /// excludes the vertical scroll bar, and the 2 px inset keeps a column
+    /// that exactly fits from producing a horizontal one.
     fn fit_rule_list(&self) {
         let list = self.controls.rules_list;
         if list.is_invalid() {
             return;
         }
+        let mut rect = RECT::default();
+        if unsafe { GetClientRect(list, &mut rect) }.is_err() {
+            return;
+        }
+        let inset = dialog::scale(2, self.host.dpi);
+        let width = (rect.right - rect.left - inset).max(dialog::scale(40, self.host.dpi));
         unsafe {
-            SendMessageW(
-                list,
-                LVM_SETCOLUMNWIDTH,
-                WPARAM(0),
-                LPARAM(dialog::scale(230, self.host.dpi) as isize),
-            );
+            SendMessageW(list, LVM_SETCOLUMNWIDTH, WPARAM(0), LPARAM(width as isize));
         }
     }
 
@@ -1076,6 +1079,9 @@ impl OptionsState {
             SendMessageW(list, WM_SETREDRAW, WPARAM(1), LPARAM(0));
             let _ = InvalidateRect(list, None, true);
         }
+        // Item insertion can add or remove the vertical scroll bar, which
+        // changes the client width; refit afterwards.
+        self.fit_rule_list();
         self.update_rule_buttons();
     }
 
@@ -1376,6 +1382,7 @@ impl OptionsState {
 
         p(self.controls.ok, 228, 292, 84, 28);
         p(self.controls.cancel, 320, 292, 84, 28);
+        self.fit_rule_list();
     }
 
     /// Shrink the tab control to the width of its tabs so no light
