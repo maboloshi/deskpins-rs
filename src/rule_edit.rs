@@ -97,7 +97,7 @@ struct RuleEditState {
 impl RuleEditState {
     fn new(rule: AutoPinRule) -> Self {
         Self {
-            host: DialogHost::new(HWND::default(), 96),
+            host: DialogHost::placeholder(),
             controls: Controls::default(),
             rule,
             tracking: None,
@@ -107,11 +107,8 @@ impl RuleEditState {
     }
 
     fn set_dpi(&mut self, dpi: u32) {
-        if dpi == self.host.dpi && !self.host.font.is_invalid() {
-            return;
-        }
         let controls = self.controls.all();
-        self.host.set_dpi(dpi, &controls);
+        let _ = self.host.set_dpi(dpi, &controls);
     }
 
     fn create_controls(&mut self) {

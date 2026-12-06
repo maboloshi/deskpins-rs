@@ -367,13 +367,15 @@ pub struct DialogHost {
 }
 
 impl DialogHost {
-    pub fn new(dlg: HWND, dpi: u32) -> Self {
-        let dpi = dpi.max(96);
+    /// A host that owns nothing yet: no dialog handle and no fonts.  A dialog
+    /// builds it before its window exists, and `attach` creates the fonts once
+    /// the window and its DPI are known, instead of creating them twice.
+    pub fn placeholder() -> Self {
         Self {
-            dlg,
-            dpi,
-            font: create_ui_font(dpi, false),
-            bold_font: create_ui_font(dpi, true),
+            dlg: HWND::default(),
+            dpi: 96,
+            font: HFONT::default(),
+            bold_font: HFONT::default(),
             brushes: Brushes::new(Palette::current()),
         }
     }
@@ -386,8 +388,15 @@ impl DialogHost {
     }
 
     /// Recreate the fonts at `dpi` and hand the regular one to `controls`.
-    pub fn set_dpi(&mut self, dpi: u32, controls: &[HWND]) {
-        self.dpi = dpi.max(96);
+    ///
+    /// Returns whether anything changed, so a dialog can skip its layout when
+    /// the DPI stayed the same and the fonts are already there.
+    pub fn set_dpi(&mut self, dpi: u32, controls: &[HWND]) -> bool {
+        let dpi = dpi.max(96);
+        if dpi == self.dpi && !self.font.is_invalid() {
+            return false;
+        }
+        self.dpi = dpi;
         let old = (self.font, self.bold_font);
         self.font = create_ui_font(self.dpi, false);
         self.bold_font = create_ui_font(self.dpi, true);
@@ -396,6 +405,7 @@ impl DialogHost {
         }
         destroy_font(old.0);
         destroy_font(old.1);
+        true
     }
 
     /// Apply the window and control themes and repaint the dialog.

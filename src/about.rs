@@ -57,7 +57,7 @@ struct AboutState {
 impl AboutState {
     fn new(pin_count: usize) -> Self {
         Self {
-            host: DialogHost::new(HWND::default(), 96),
+            host: DialogHost::placeholder(),
             icon: HICON::default(),
             controls: Controls::default(),
             pin_count,
@@ -66,11 +66,10 @@ impl AboutState {
     }
 
     fn set_dpi(&mut self, dpi: u32) {
-        if dpi == self.host.dpi && !self.host.font.is_invalid() {
+        let controls = self.all_controls();
+        if !self.host.set_dpi(dpi, &controls) {
             return;
         }
-        let controls = self.all_controls();
-        self.host.set_dpi(dpi, &controls);
         dialog::set_font(self.controls.app_name, self.host.bold_font);
         self.reload_icon();
     }

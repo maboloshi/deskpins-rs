@@ -162,7 +162,7 @@ struct OptionsState {
 impl OptionsState {
     fn new(cfg: Config) -> Self {
         Self {
-            host: DialogHost::new(HWND::default(), 96),
+            host: DialogHost::placeholder(),
             cfg,
             result: None,
             combo_font: HFONT::default(),
@@ -174,11 +174,10 @@ impl OptionsState {
     }
 
     fn set_dpi(&mut self, dpi: u32) {
-        if dpi == self.host.dpi && !self.host.font.is_invalid() {
+        let controls = self.all_controls();
+        if !self.host.set_dpi(dpi, &controls) {
             return;
         }
-        let controls = self.all_controls();
-        self.host.set_dpi(dpi, &controls);
         let old = (self.combo_font, self.icon_font);
         self.combo_font = dialog::create_combo_font(self.host.dpi);
         self.icon_font = dialog::create_icon_font(self.host.dpi);
@@ -256,14 +255,6 @@ impl OptionsState {
             400,
             270,
         );
-        unsafe {
-            SendMessageW(
-                c.tab,
-                TCM_SETITEMSIZE,
-                WPARAM(0),
-                LPARAM(((dialog::scale(24, dpi) << 16) | dialog::scale(133, dpi)) as isize),
-            );
-        }
         c.panel = mk(
             label,
             " ",
@@ -1741,11 +1732,7 @@ unsafe extern "system" fn options_proc(
             let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
             match item.CtlID as i32 {
                 IDC_TAB => state.draw_tab_item(item),
-                id if id == dialog::IDOK
-                    || id == IDCANCEL
-                    || id == IDC_CHANGE_COLOR
-                    || (IDC_RULE_ADD..=IDC_RULE_DOWN).contains(&id) =>
-                {
+                id if is_push_button(id) => {
                     let text = dialog::window_text(item.hwndItem);
                     dialog::draw_push_button(
                         item.hDC,
@@ -1792,11 +1779,7 @@ unsafe extern "system" fn options_proc(
             let control = HWND(lparam.0 as *mut c_void);
             let palette = state.host.brushes.palette;
             let id = unsafe { GetDlgCtrlID(control) };
-            let is_push = id == dialog::IDOK
-                || id == IDCANCEL
-                || id == IDC_CHANGE_COLOR
-                || (IDC_RULE_ADD..=IDC_RULE_DOWN).contains(&id);
-            if is_push {
+            if is_push_button(id) {
                 state
                     .host
                     .ctl_color(hdc, palette.button_bg, state.host.brushes.button())
@@ -1811,6 +1794,16 @@ unsafe extern "system" fn options_proc(
 }
 
 // --- Helpers ---
+
+/// Whether `id` names one of the owner-drawn push buttons.  The dialog paints
+/// those itself; the check boxes and group boxes it also hosts still take the
+/// dialog background from `WM_CTLCOLORBTN`.
+fn is_push_button(id: i32) -> bool {
+    id == dialog::IDOK
+        || id == IDCANCEL
+        || id == IDC_CHANGE_COLOR
+        || (IDC_RULE_ADD..=IDC_RULE_DOWN).contains(&id)
+}
 
 /// Text shown for one rule in the Auto-Pin list: the description when the
 /// user wrote one, otherwise a summary of the patterns it matches.
@@ -2769,13 +2762,6 @@ unsafe fn paint_hotkey(hwnd: HWND) {
     line.left = line.right - 1;
     dialog::fill_solid(hdc, &line, border);
 
-    let font = HFONT(SendMessageW(hwnd, WM_GETFONT, WPARAM(0), LPARAM(0)).0 as *mut c_void);
-    let previous_font = if font.is_invalid() {
-        None
-    } else {
-        Some(SelectObject(hdc, font))
-    };
-
     let text = hotkey_text(hwnd);
     let mut text_wide = dialog::wide(&text);
     let text_len = text_wide.len().saturating_sub(1);
@@ -2790,9 +2776,6 @@ unsafe fn paint_hotkey(hwnd: HWND) {
         &mut text_rect,
         DT_LEFT | DT_VCENTER | DT_SINGLELINE,
     );
-    if let Some(previous_font) = previous_font {
-        SelectObject(hdc, previous_font);
-    }
     let _ = EndPaint(hwnd, &paint);
 }
 
