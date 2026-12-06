@@ -67,7 +67,7 @@
   "about_tagline": "Pin any window on top.",
   "about_version": "Version {}",
   "about_pins_used": "Pins used",
-  "about_links": "https://efotinis.neocities.org/deskpins/index.html",
+  "about_links": "https://github.com/maboloshi/deskpins-rs",
   "err_hotkey_format": "A hotkey needs at least one of Ctrl, Alt or Shift.",
   "err_hotkey_duplicate": "The two hotkeys must be different.",
   "err_hotkey_reverted": "That hotkey is already used by another program. The previous hotkeys are still in effect.",

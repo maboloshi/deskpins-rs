@@ -67,7 +67,7 @@
   "about_tagline": "将任意窗口固定在最前。",
   "about_version": "版本 {}",
   "about_pins_used": "已钉窗口数",
-  "about_links": "https://efotinis.neocities.org/deskpins/index.html",
+  "about_links": "https://github.com/maboloshi/deskpins-rs",
   "err_hotkey_format": "热键至少需要 Ctrl、Alt 或 Shift 之一。",
   "err_hotkey_duplicate": "两个热键不能相同。",
   "err_hotkey_reverted": "该热键已被其他程序占用，仍使用原来的热键。",
