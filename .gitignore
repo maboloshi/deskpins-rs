@@ -3,6 +3,12 @@
 
 # Local tooling / screenshots
 /.tools/
+/ui-shots/
+
+# Local prompt bundles and hand-off notes
+/*_PROMPT.md
+/GEMINI_SOURCE_BUNDLE.txt
+/docs/handoff-*.md
 
 # Rust backup files
 *.rs.bk
