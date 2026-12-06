@@ -35,7 +35,7 @@ DeskPins 把你在意的窗口留在最上层。点一下托盘图标，再点�
 
 ```powershell
 scoop bucket add scoop-private https://github.com/maboloshi/scoop-private
-scoop install scoop-private/deskpins
+scoop install scoop-private/deskpins-rs
 ```
 
 ### 便携版

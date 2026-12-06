@@ -59,7 +59,7 @@ English | [简体中文](README.zh-CN.md)
 
 ```powershell
 scoop bucket add scoop-private https://github.com/maboloshi/scoop-private
-scoop install scoop-private/deskpins
+scoop install scoop-private/deskpins-rs
 ```
 
 ### Portable
